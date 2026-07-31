@@ -1,0 +1,971 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>NEBULA - Standalone</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Import Map for Modules -->
+    <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@19.0.0",
+        "react-dom/client": "https://esm.sh/react-dom@19.0.0/client",
+        "lucide-react": "https://esm.sh/lucide-react@0.460.0",
+        "@google/genai": "https://esm.sh/@google/genai@0.1.1"
+      }
+    }
+    </script>
+    
+    <!-- Babel for JSX/TS Compilation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Global CSS & Animations -->
+    <style>
+        :root {
+            --sat: env(safe-area-inset-top);
+            --sab: env(safe-area-inset-bottom);
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a;
+            color: #e2e8f0;
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior: none;
+            user-select: none;
+            position: fixed;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .pt-safe { padding-top: var(--sat); }
+        .pb-safe { padding-bottom: var(--sab); }
+        .mb-safe { margin-bottom: var(--sab); }
+
+        /* Animations */
+        @keyframes slideUp {
+            from { transform: translateY(100%); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+        .animate-slide-up {
+            animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+            will-change: transform, opacity;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        .animate-fade-in {
+            animation: fadeIn 0.3s ease-out forwards;
+            will-change: opacity;
+        }
+
+        @keyframes spinSlow {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .animate-spin-slow {
+            animation: spinSlow 8s linear infinite;
+            will-change: transform;
+        }
+
+        @keyframes sway {
+            0%, 100% { transform: translateX(-15px) rotate(-3deg); }
+            50% { transform: translateX(15px) rotate(3deg); }
+        }
+        .animate-sway {
+            animation: sway 6s ease-in-out infinite;
+            will-change: transform;
+        }
+        
+        .mask-gradient {
+            mask-image: linear-gradient(to bottom, transparent 0%, black 20%, black 80%, transparent 100%);
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <!-- Application Logic -->
+    <script type="text/babel" data-type="module" data-presets="react,typescript">
+        import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+        import ReactDOM from 'react-dom/client';
+        import { 
+            Settings as SettingsIcon, Plus, Play, Pause, Disc, Heart, Music, Mic2, 
+            Palette, Layers, Radio, ArrowLeft, FolderOpen, RefreshCw, CheckCircle, 
+            Image as ImageIcon, Box, Sun, Droplet, Sparkles, Moon, SkipBack, 
+            SkipForward, ChevronDown, Shuffle, Repeat, Languages, Volume2, VolumeX, 
+            Volume1, Sliders, Loader2, AlertCircle 
+        } from 'lucide-react';
+        import { GoogleGenAI } from "@google/genai";
+
+        // --- SHIM PROCESS.ENV ---
+        // REPLACE '' WITH YOUR API KEY IF RUNNING LOCALLY
+        window.process = { env: { API_KEY: '' } };
+
+        // --- TYPES ---
+        enum PlayState {
+            STOPPED,
+            PLAYING,
+            PAUSED
+        }
+
+        // --- SERVICES ---
+        const ai = new GoogleGenAI({ apiKey: window.process.env.API_KEY });
+
+        const fetchLyrics = async (title, artist, duration) => {
+            if (!window.process.env.API_KEY) return [];
+            try {
+                const prompt = `Find the lyrics for the song "${title}" by "${artist}". 
+                The song duration is approximately ${Math.round(duration)} seconds. 
+                Provide the full lyrics formatted as a JSON array of objects, where each object has "time" (number in seconds) and "text" (string). 
+                Evenly distribute the lines across the ${Math.round(duration)} seconds. 
+                Only return the JSON array, no other text.`;
+
+                // Note: Using a simplified call here for standalone compat
+                const response = await ai.models.generateContent({
+                    model: "gemini-1.5-flash",
+                    contents: prompt,
+                });
+
+                const text = response.response.text();
+                // Basic cleanup to find JSON array
+                const jsonStr = text.substring(text.indexOf('['), text.lastIndexOf(']') + 1);
+                return JSON.parse(jsonStr);
+            } catch (error) {
+                console.error("Gemini Lyrics Error:", error);
+                return [];
+            }
+        };
+
+        const generateDJIntro = async (title, artist) => {
+             if (!window.process.env.API_KEY) return { text: "AI Key Missing" };
+             try {
+                const scriptPrompt = `You are a charismatic radio DJ. Write a very short, high-energy, 1-sentence intro (max 15 words) for the song "${title}" by "${artist}". Do not include quotes.`;
+                const textResponse = await ai.models.generateContent({
+                    model: "gemini-1.5-flash",
+                    contents: scriptPrompt,
+                });
+                
+                return { text: textResponse.response.text() };
+                // Audio generation omitted in standalone for simplicity/CORS reasons with some browsers
+             } catch (error) {
+                console.error("Gemini DJ Error:", error);
+                return { text: "DJ Error" };
+             }
+        };
+
+        const decodeAudioData = async (base64, audioContext) => {
+            const binaryString = atob(base64);
+            const len = binaryString.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            return await audioContext.decodeAudioData(bytes.buffer);
+        };
+
+        // --- HOOKS ---
+
+        const useAudioProcessing = (audioElement, eqSettings) => {
+            const audioContextRef = useRef(null);
+            const sourceRef = useRef(null);
+            const analyserRef = useRef(null);
+            
+            const bassFilterRef = useRef(null);
+            const midFilterRef = useRef(null);
+            const trebleFilterRef = useRef(null);
+            const pannerRef = useRef(null);
+            
+            const lfoRef = useRef(null);
+            const lfoGainRef = useRef(null);
+            
+            const [dataArray, setDataArray] = useState(null);
+
+            useEffect(() => {
+                if (!audioElement) return;
+
+                const initAudio = () => {
+                    if (!audioContextRef.current) {
+                        const Ctx = window.AudioContext || window.webkitAudioContext;
+                        audioContextRef.current = new Ctx();
+                        const ctx = audioContextRef.current;
+                        
+                        const analyser = ctx.createAnalyser();
+                        analyser.fftSize = 256;
+                        analyser.smoothingTimeConstant = 0.8;
+                        analyserRef.current = analyser;
+
+                        const bass = ctx.createBiquadFilter();
+                        bass.type = 'lowshelf';
+                        bass.frequency.value = 200;
+                        
+                        const mid = ctx.createBiquadFilter();
+                        mid.type = 'peaking';
+                        mid.Q.value = 1;
+                        mid.frequency.value = 1000;
+
+                        const treble = ctx.createBiquadFilter();
+                        treble.type = 'highshelf';
+                        treble.frequency.value = 3000;
+
+                        const panner = ctx.createStereoPanner();
+
+                        bassFilterRef.current = bass;
+                        midFilterRef.current = mid;
+                        trebleFilterRef.current = treble;
+                        pannerRef.current = panner;
+
+                        try {
+                            const source = ctx.createMediaElementSource(audioElement);
+                            source.connect(bass);
+                            bass.connect(mid);
+                            mid.connect(treble);
+                            treble.connect(panner);
+                            panner.connect(analyser);
+                            analyser.connect(ctx.destination);
+                            sourceRef.current = source;
+                        } catch (e) { }
+
+                        setDataArray(new Uint8Array(analyser.frequencyBinCount));
+                    }
+                };
+
+                const handlePlay = () => {
+                    initAudio();
+                    if (audioContextRef.current?.state === 'suspended') {
+                        audioContextRef.current.resume();
+                    }
+                };
+
+                audioElement.addEventListener('play', handlePlay);
+                return () => audioElement.removeEventListener('play', handlePlay);
+            }, [audioElement]);
+
+            useEffect(() => {
+                if (!audioContextRef.current) return;
+                const now = audioContextRef.current.currentTime;
+                const rampTime = 0.1;
+
+                if (eqSettings.is3DMode) {
+                    bassFilterRef.current?.gain.setTargetAtTime(4, now, rampTime);
+                    midFilterRef.current?.gain.setTargetAtTime(-3, now, rampTime);
+                    trebleFilterRef.current?.gain.setTargetAtTime(6, now, rampTime);
+                } else {
+                    bassFilterRef.current?.gain.setTargetAtTime(eqSettings.bass, now, rampTime);
+                    midFilterRef.current?.gain.setTargetAtTime(eqSettings.mid, now, rampTime);
+                    trebleFilterRef.current?.gain.setTargetAtTime(eqSettings.treble, now, rampTime);
+                }
+
+                if (eqSettings.is3DMode) {
+                    if (!lfoRef.current) {
+                        const ctx = audioContextRef.current;
+                        const lfo = ctx.createOscillator();
+                        lfo.type = 'sine';
+                        lfo.frequency.value = 0.3;
+                        const gain = ctx.createGain();
+                        gain.gain.value = 0.8;
+                        lfo.connect(gain);
+                        if (pannerRef.current) gain.connect(pannerRef.current.pan);
+                        lfo.start();
+                        lfoRef.current = lfo;
+                        lfoGainRef.current = gain;
+                    }
+                } else {
+                    if (lfoRef.current) {
+                        try {
+                            lfoRef.current.stop();
+                            lfoRef.current.disconnect();
+                            lfoGainRef.current?.disconnect();
+                        } catch (e) { }
+                        lfoRef.current = null;
+                        lfoGainRef.current = null;
+                        if (pannerRef.current) pannerRef.current.pan.setTargetAtTime(0, now, 0.2);
+                    }
+                }
+            }, [eqSettings.bass, eqSettings.mid, eqSettings.treble, eqSettings.is3DMode]);
+
+            const getFrequencyData = useCallback(() => {
+                if (analyserRef.current && dataArray) {
+                    analyserRef.current.getByteFrequencyData(dataArray);
+                    return dataArray;
+                }
+                return null;
+            }, [dataArray]);
+
+            return { getFrequencyData };
+        };
+
+        const useCrossfadePlayer = (crossfadeDuration) => {
+            const primaryRef = useRef(new Audio());
+            const secondaryRef = useRef(new Audio());
+            const activeIndexRef = useRef(0);
+            const pendingTrackUrlRef = useRef(null);
+            const fadeIntervalRef = useRef(null);
+
+            const [playState, setPlayState] = useState(PlayState.STOPPED);
+            const [currentTime, setCurrentTime] = useState(0);
+            const [duration, setDuration] = useState(0);
+            const [volume, setVolumeState] = useState(0.8);
+
+            const getActivePlayer = () => activeIndexRef.current === 0 ? primaryRef.current : secondaryRef.current;
+            const getInactivePlayer = () => activeIndexRef.current === 0 ? secondaryRef.current : primaryRef.current;
+
+            useEffect(() => {
+                const players = [primaryRef.current, secondaryRef.current];
+                players.forEach(p => { p.preload = "auto"; p.volume = volume; });
+
+                const handleTimeUpdate = () => setCurrentTime(getActivePlayer().currentTime);
+                const handleEnded = () => setPlayState(PlayState.STOPPED);
+                const handleDurationChange = () => setDuration(getActivePlayer().duration);
+
+                players.forEach(p => {
+                    p.addEventListener('timeupdate', handleTimeUpdate);
+                    p.addEventListener('ended', handleEnded);
+                    p.addEventListener('loadedmetadata', handleDurationChange);
+                });
+
+                return () => {
+                    players.forEach(p => {
+                        p.removeEventListener('timeupdate', handleTimeUpdate);
+                        p.removeEventListener('ended', handleEnded);
+                        p.removeEventListener('loadedmetadata', handleDurationChange);
+                    });
+                    if (fadeIntervalRef.current) clearInterval(fadeIntervalRef.current);
+                };
+            }, []);
+
+            const setVolume = useCallback((val) => {
+                setVolumeState(val);
+                primaryRef.current.volume = val;
+                secondaryRef.current.volume = val;
+            }, []);
+
+            const playTrack = useCallback(async (track) => {
+                const currentUrl = track.url;
+                pendingTrackUrlRef.current = currentUrl;
+                const active = getActivePlayer();
+                const inactive = getInactivePlayer();
+
+                if (active.src === track.url) {
+                    if (active.paused) {
+                        try { await active.play(); setPlayState(PlayState.PLAYING); } catch (e) {}
+                    }
+                    return;
+                }
+
+                if (fadeIntervalRef.current) {
+                    clearInterval(fadeIntervalRef.current);
+                    fadeIntervalRef.current = null;
+                }
+
+                inactive.src = track.url;
+                inactive.volume = 0;
+                inactive.load();
+                
+                try { await inactive.play(); } 
+                catch(e) { if (pendingTrackUrlRef.current !== currentUrl) return; return; }
+
+                if (pendingTrackUrlRef.current !== currentUrl) { inactive.pause(); return; }
+
+                activeIndexRef.current = activeIndexRef.current === 0 ? 1 : 0;
+                setPlayState(PlayState.PLAYING);
+                setDuration(inactive.duration); 
+
+                const newActive = getActivePlayer(); 
+                const newInactive = getInactivePlayer(); 
+
+                const fadeTime = crossfadeDuration * 1000;
+                if (fadeTime === 0) {
+                    newActive.volume = volume;
+                    newInactive.pause();
+                    newInactive.volume = volume; 
+                    return;
+                }
+
+                const steps = 20;
+                const stepTime = fadeTime / steps;
+                const volStep = volume / steps;
+                let currentStep = 0;
+
+                fadeIntervalRef.current = window.setInterval(() => {
+                    currentStep++;
+                    const fadeOutVol = Math.max(0, volume - (currentStep * volStep));
+                    const fadeInVol = Math.min(volume, currentStep * volStep);
+                    try { newInactive.volume = fadeOutVol; newActive.volume = fadeInVol; } catch (e) { }
+                    if (currentStep >= steps) {
+                        if (fadeIntervalRef.current) clearInterval(fadeIntervalRef.current);
+                        newInactive.pause();
+                        newInactive.currentTime = 0;
+                        newInactive.volume = volume; 
+                        newActive.volume = volume; 
+                    }
+                }, stepTime);
+            }, [crossfadeDuration, volume]);
+
+            const togglePlayPause = useCallback(() => {
+                const active = getActivePlayer();
+                if (active.paused) {
+                    active.play().then(() => setPlayState(PlayState.PLAYING)).catch(console.warn);
+                } else {
+                    active.pause();
+                    setPlayState(PlayState.PAUSED);
+                }
+            }, []);
+
+            const seek = useCallback((time) => {
+                const active = getActivePlayer();
+                if (Number.isFinite(time)) {
+                    active.currentTime = time;
+                    setCurrentTime(time);
+                }
+            }, []);
+
+            return { activePlayer: getActivePlayer(), playTrack, togglePlayPause, seek, playState, currentTime, duration, volume, setVolume };
+        };
+
+        // --- COMPONENTS ---
+
+        const Visualizer = ({ getFrequencyData, isPlaying, color = "#818cf8" }) => {
+            const canvasRef = useRef(null);
+            const requestRef = useRef(0);
+            const smoothedHeights = useRef([]);
+
+            const getFadeColor = (color) => {
+                if (color.startsWith('#')) return `${color}44`;
+                if (color.startsWith('hsl')) return color.replace('hsl', 'hsla').replace(')', ', 0.3)');
+                if (color.toLowerCase() === 'white') return 'rgba(255, 255, 255, 0.3)';
+                return color;
+            };
+
+            const animate = () => {
+                const canvas = canvasRef.current;
+                if (!canvas) return;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+
+                const dpr = window.devicePixelRatio || 1;
+                const rect = canvas.getBoundingClientRect();
+                
+                if (canvas.width !== rect.width * dpr || canvas.height !== rect.height * dpr) {
+                    canvas.width = rect.width * dpr;
+                    canvas.height = rect.height * dpr;
+                    ctx.scale(dpr, dpr);
+                }
+
+                const width = rect.width;
+                const height = rect.height;
+                const data = getFrequencyData();
+
+                ctx.clearRect(0, 0, width, height);
+
+                const barCount = 48;
+                const barSpacing = 2;
+                const barWidth = (width / barCount) - barSpacing;
+                
+                if (smoothedHeights.current.length !== barCount) {
+                    smoothedHeights.current = new Array(barCount).fill(0);
+                }
+
+                let hasActivity = false;
+
+                if (data && isPlaying) {
+                    const step = Math.floor(data.length / barCount);
+                    for (let i = 0; i < barCount; i++) {
+                        const dataIndex = Math.floor(i * step * 0.8); 
+                        const targetHeight = (data[dataIndex] / 255) * height * 0.9;
+                        const lerpFactor = targetHeight > smoothedHeights.current[i] ? 0.3 : 0.12;
+                        smoothedHeights.current[i] += (targetHeight - smoothedHeights.current[i]) * lerpFactor;
+                        if (smoothedHeights.current[i] > 0.5) hasActivity = true;
+                    }
+                } else {
+                    for (let i = 0; i < barCount; i++) {
+                        smoothedHeights.current[i] *= 0.85;
+                        if (smoothedHeights.current[i] > 0.5) hasActivity = true;
+                    }
+                }
+
+                let x = 0;
+                const fadeColor = getFadeColor(color);
+
+                for (let i = 0; i < barCount; i++) {
+                    const bHeight = Math.max(2, smoothedHeights.current[i]);
+                    const gradient = ctx.createLinearGradient(0, height, 0, height - bHeight);
+                    gradient.addColorStop(0, color);
+                    gradient.addColorStop(1, fadeColor); 
+                    ctx.fillStyle = gradient;
+                    if (ctx.roundRect) {
+                        ctx.beginPath();
+                        ctx.roundRect(x, height - bHeight, barWidth, bHeight, [2, 2, 0, 0]);
+                        ctx.fill();
+                    } else {
+                        ctx.fillRect(x, height - bHeight, barWidth, bHeight);
+                    }
+                    x += barWidth + barSpacing;
+                }
+
+                if (isPlaying || hasActivity) {
+                    requestRef.current = requestAnimationFrame(animate);
+                } else {
+                    const staticColor = color === 'white' ? "rgba(255, 255, 255, 0.2)" : (color.startsWith('#') ? `${color}20` : fadeColor);
+                    ctx.fillStyle = staticColor;
+                    ctx.fillRect(0, height - 2, width, 2);
+                }
+            };
+
+            useEffect(() => {
+                requestRef.current = requestAnimationFrame(animate);
+                return () => cancelAnimationFrame(requestRef.current);
+            }, [isPlaying, color, getFrequencyData]);
+
+            return <canvas ref={canvasRef} className="w-full h-full" style={{ width: '100%', height: '100%' }} />;
+        };
+
+        const Equalizer = ({ settings, onChange, isLightMode }) => {
+            const handleSliderChange = (key, value) => onChange({ ...settings, [key]: value, preset: 'custom', is3DMode: false });
+            const handlePresetSelect = (preset) => onChange({ ...settings, ...preset.values, preset: preset.id });
+            const PRESETS = [
+                { id: 'flat', name: 'Flat', values: { bass: 0, mid: 0, treble: 0, is3DMode: false } },
+                { id: 'bass', name: 'Bass Boost', values: { bass: 8, mid: -2, treble: 0, is3DMode: false } },
+                { id: 'vocal', name: 'Vocal', values: { bass: -2, mid: 5, treble: 2, is3DMode: false } },
+                { id: 'treble', name: 'Treble', values: { bass: -2, mid: 0, treble: 8, is3DMode: false } },
+                { id: '3d', name: '3D Surround', values: { bass: 5, mid: -5, treble: 8, is3DMode: true } },
+            ];
+            const textPrimary = isLightMode ? 'text-slate-800' : 'text-white';
+            const textSecondary = isLightMode ? 'text-slate-500' : 'text-white/50';
+            const bgCard = isLightMode ? 'bg-white/40 border-slate-200' : 'bg-white/5 border-white/5';
+
+            return (
+                <div className="w-full h-full flex flex-col items-center justify-center animate-fade-in p-4">
+                    <div className={`w-full max-w-sm ${bgCard} backdrop-blur-md rounded-3xl p-6 border shadow-xl`}>
+                        <div className="flex items-center justify-between mb-6">
+                            <div className="flex items-center space-x-2">
+                                <Sliders size={20} className={isLightMode ? 'text-indigo-600' : 'text-indigo-400'} />
+                                <h3 className={`font-bold ${textPrimary}`}>Equalizer</h3>
+                            </div>
+                            {settings.is3DMode && <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500 text-white animate-pulse">3D ON</span>}
+                        </div>
+                        <div className="flex justify-between space-x-4 mb-8 h-48">
+                            {[{ label: 'Bass', key: 'bass' }, { label: 'Mid', key: 'mid' }, { label: 'Treble', key: 'treble' }].map((band) => (
+                                <div key={band.key} className="flex-1 flex flex-col items-center group">
+                                    <div className="flex-1 relative w-full flex justify-center">
+                                        <input type="range" min="-10" max="10" step="1" value={settings[band.key]} onChange={(e) => handleSliderChange(band.key, Number(e.target.value))} className="absolute h-full w-full opacity-0 cursor-pointer z-10" style={{ writingMode: 'vertical-lr' }} />
+                                        <div className={`h-full w-2 rounded-full ${isLightMode ? 'bg-slate-200' : 'bg-slate-700'} relative overflow-hidden`}>
+                                            <div className={`absolute bottom-0 w-full transition-all duration-100 ${isLightMode ? 'bg-indigo-500' : 'bg-indigo-400'}`} style={{ height: `${((settings[band.key] + 10) / 20) * 100}%` }} />
+                                        </div>
+                                        <div className={`absolute w-6 h-6 rounded-full shadow-lg border-2 flex items-center justify-center transition-all duration-100 pointer-events-none ${isLightMode ? 'bg-white border-indigo-500' : 'bg-slate-800 border-indigo-400'}`} style={{ bottom: `calc(${((settings[band.key] + 10) / 20) * 100}% - 12px)` }}>
+                                            <div className={`w-1.5 h-1.5 rounded-full ${isLightMode ? 'bg-indigo-500' : 'bg-indigo-400'}`} />
+                                        </div>
+                                    </div>
+                                    <span className={`mt-4 text-xs font-medium uppercase tracking-wider ${textSecondary}`}>{band.label}</span>
+                                </div>
+                            ))}
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                            {PRESETS.map(preset => (
+                                <button key={preset.id} onClick={() => handlePresetSelect(preset)} className={`px-2 py-3 rounded-xl text-xs font-bold transition-all border ${settings.preset === preset.id ? (isLightMode ? 'bg-indigo-100 text-indigo-700 border-indigo-200' : 'bg-white/20 text-white border-white/20') : (isLightMode ? 'bg-slate-100 text-slate-500 border-transparent hover:bg-slate-200' : 'bg-white/5 text-white/40 border-transparent hover:bg-white/10')}`}>{preset.name}</button>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const FullPlayer = ({ track, isPlaying, currentTime, duration, volume, onPlayPause, onNext, onPrev, onSeek, onVolumeChange, onClose, onToggleLike, getFrequencyData, aiState, onAiAction, onFetchLyrics, themeColor, accentColor, enableAmbient, eqSettings, onEqChange, isLightMode, onShuffle }) => {
+            const [viewMode, setViewMode] = useState('art');
+            const [isSeeking, setIsSeeking] = useState(false);
+            const [localSeekTime, setLocalSeekTime] = useState(0);
+            const lyricsContainerRef = useRef(null);
+            
+            const visualizerColor = accentColor || "#818cf8";
+            const bgBase = isLightMode ? "#f8fafc" : (themeColor || "#0f172a");
+            const textColor = isLightMode ? "text-slate-800" : "text-white";
+            const textSubColor = isLightMode ? "text-slate-500" : "text-white/50";
+            const glassBg = isLightMode ? "bg-white/60" : "bg-white/5";
+            const glassHover = isLightMode ? "hover:bg-slate-200" : "hover:bg-white/10";
+            
+            const activeTime = isSeeking ? localSeekTime : currentTime;
+            const progressPercent = Math.min(100, Math.max(0, (activeTime / (duration || 1)) * 100));
+
+            const activeLyricIndex = useMemo(() => {
+                if (!track.lyrics) return -1;
+                let index = -1;
+                for (let i = 0; i < track.lyrics.length; i++) {
+                    if (activeTime >= track.lyrics[i].time) index = i; else break;
+                }
+                return index;
+            }, [track.lyrics, activeTime]);
+
+            useEffect(() => {
+                if (viewMode === 'lyrics' && lyricsContainerRef.current && activeLyricIndex !== -1) {
+                    const activeElement = lyricsContainerRef.current.children[activeLyricIndex];
+                    if (activeElement) {
+                        const containerHeight = lyricsContainerRef.current.offsetHeight;
+                        const targetScroll = activeElement.offsetTop - (containerHeight / 2) + (activeElement.offsetHeight / 2);
+                        lyricsContainerRef.current.scrollTo({ top: targetScroll, behavior: 'smooth' });
+                    }
+                }
+            }, [activeLyricIndex, viewMode]);
+
+            const wavePath = useMemo(() => {
+                const wavelength = 40; const amplitude = 6; const y = 16; const width = 4000; 
+                let d = `M 0 ${y}`;
+                d += ` Q ${wavelength/4} ${y - amplitude} ${wavelength/2} ${y}`;
+                for (let x = wavelength; x <= width; x += wavelength/2) d += ` T ${x} ${y}`;
+                return d;
+            }, []);
+
+            return (
+                <div className={`fixed inset-0 z-50 flex flex-col animate-slide-up overflow-hidden pb-safe ${isLightMode ? 'bg-slate-50' : 'bg-black/95'}`}>
+                    {enableAmbient && themeColor && !isLightMode ? (
+                        <div className="absolute inset-0 opacity-40 pointer-events-none transition-colors duration-1000" style={{ background: `radial-gradient(circle at 50% 30%, ${themeColor}, #000 80%)` }} />
+                    ) : enableAmbient && isLightMode ? (
+                        <div className="absolute inset-0 opacity-30 pointer-events-none transition-colors duration-1000" style={{ background: `radial-gradient(circle at 50% 30%, ${accentColor}, #fff 80%)` }} />
+                    ) : (
+                        <div className="absolute inset-0 opacity-20 pointer-events-none transition-colors duration-1000" style={{ background: `linear-gradient(to top right, ${bgBase} 0%, ${isLightMode ? '#fff' : 'black'} 60%, ${bgBase} 100%)` }} />
+                    )}
+                    
+                    <div className="relative z-10 flex items-center justify-between px-6 pt-12 pb-4 pt-safe">
+                        <button onClick={onClose} className={`p-3 rounded-full transition-colors backdrop-blur-md ${glassBg} ${glassHover}`}><ChevronDown size={24} className={textColor} /></button>
+                        <div className="flex flex-col items-center">
+                            <span className={`text-xs font-bold tracking-[0.2em] uppercase ${textSubColor}`}>Now Playing</span>
+                            <span className={`text-[10px] font-mono mt-0.5 truncate max-w-[150px] ${textSubColor}`}>{track.album}</span>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                            <button onClick={() => setViewMode(viewMode === 'eq' ? 'art' : 'eq')} className={`p-3 rounded-full transition-all backdrop-blur-md ${viewMode === 'eq' ? 'bg-indigo-500 text-white shadow-lg' : `${glassBg} ${textSubColor}`}`}><Sliders size={20} /></button>
+                            <button onClick={() => { if (viewMode !== 'lyrics') { if (!track.lyrics && !aiState.isFetchingLyrics) onFetchLyrics(); setViewMode('lyrics'); } else { setViewMode('art'); } }} className={`p-3 rounded-full transition-all backdrop-blur-md ${viewMode === 'lyrics' ? 'bg-indigo-500 text-white shadow-lg' : `${glassBg} ${textSubColor}`}`}>{aiState.isFetchingLyrics ? <Languages className="animate-spin" size={20}/> : <Languages size={20}/>}</button>
+                            <button onClick={onAiAction} disabled={aiState.isLoading} className={`p-3 rounded-full transition-all backdrop-blur-md ${aiState.generatedText ? 'bg-rose-500 text-white shadow-lg' : `${glassBg} ${textSubColor}`}`}>{aiState.isLoading ? <Sparkles className="animate-spin" size={20} /> : <Mic2 size={20} />}</button>
+                        </div>
+                    </div>
+
+                    <div className="flex-1 relative flex flex-col items-center justify-center w-full px-8 max-w-md mx-auto z-10 min-h-0">
+                        {viewMode === 'art' && (
+                            <div className="w-full flex flex-col items-center animate-fade-in">
+                                <div className={`w-full aspect-square rounded-[2.5rem] overflow-hidden shadow-2xl relative group transition-transform duration-700 ease-out ${isPlaying ? 'scale-100' : 'scale-95 opacity-90'} ${isPlaying && eqSettings.is3DMode ? 'animate-sway' : ''} ${isLightMode ? 'bg-white border-2 border-slate-100' : 'bg-slate-900 border border-white/10'}`}>
+                                    <div className="absolute inset-0 opacity-60 z-10"><Visualizer getFrequencyData={getFrequencyData} isPlaying={isPlaying} color={visualizerColor} /></div>
+                                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+                                        <div className={`w-32 h-32 rounded-full border-[6px] flex items-center justify-center backdrop-blur-sm shadow-xl ${isPlaying ? 'animate-spin-slow' : ''} ${isLightMode ? 'border-white bg-white/30' : 'border-white/5 bg-black/40'}`}>
+                                            <div className={`w-10 h-10 rounded-full shadow-[0_0_20px_rgba(255,255,255,0.2)] ${isLightMode ? 'bg-indigo-500/20' : 'bg-white/20'}`} />
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="w-full mt-10 mb-6 flex items-end justify-between">
+                                    <div className="flex-1 min-w-0 mr-4">
+                                        <h2 className={`text-3xl font-bold tracking-tight leading-tight truncate ${textColor}`}>{track.title}</h2>
+                                        <p className={`text-lg font-medium truncate mt-1 ${textSubColor}`}>{track.artist}</p>
+                                    </div>
+                                    <button onClick={onToggleLike} className="mb-2 transition-transform active:scale-75"><Heart size={28} className={track.isLiked ? "fill-rose-500 text-rose-500" : `${isLightMode ? 'text-slate-300 hover:text-rose-400' : 'text-white/20 hover:text-white'}`} /></button>
+                                </div>
+                            </div>
+                        )}
+                        {viewMode === 'lyrics' && (
+                            <div className="w-full h-full flex flex-col animate-fade-in pt-4">
+                                <div className="mb-4 text-center">
+                                    <h2 className={`text-2xl font-bold truncate ${textColor}`}>{track.title}</h2>
+                                    <p className={`text-sm ${textSubColor}`}>{track.artist}</p>
+                                </div>
+                                <div ref={lyricsContainerRef} className="flex-1 overflow-y-auto no-scrollbar scroll-smooth py-32 mask-gradient">
+                                    {track.lyrics ? (track.lyrics.map((line, i) => (
+                                        <div key={i} onClick={() => onSeek(line.time)} className={`text-2xl font-bold py-4 transition-all duration-300 cursor-pointer text-center ${i === activeLyricIndex ? `${textColor} scale-110` : `${textSubColor} opacity-40 hover:opacity-80`}`}>{line.text}</div>
+                                    ))) : (
+                                        <div className={`flex flex-col items-center justify-center h-full italic text-center ${textSubColor}`}>
+                                            {aiState.isFetchingLyrics ? <><Languages size={48} className="animate-bounce mb-4 opacity-50" /><p>AI is syncing lyrics for you...</p></> : <p>No lyrics found. Click the icon to search.</p>}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                        {viewMode === 'eq' && <Equalizer settings={eqSettings} onChange={onEqChange} isLightMode={isLightMode} />}
+                        
+                        <div className="w-full mb-6 group relative select-none">
+                            <div className="relative h-14 flex items-center justify-center">
+                                <div className="absolute inset-0 flex items-center"><div className={`w-full h-1 rounded-full ${isLightMode ? 'bg-slate-200' : 'bg-white/10'}`} /></div>
+                                <div className="absolute inset-y-0 left-0 overflow-hidden" style={{ width: `${progressPercent}%` }}>
+                                    <svg className="h-full absolute left-0 top-0 overflow-visible" style={{ width: '4000px', maxWidth: 'none' }} viewBox="0 0 4000 32" preserveAspectRatio="none">
+                                        <path d={wavePath} fill="none" stroke={accentColor || (isLightMode ? "#6366f1" : "white")} strokeWidth="4" strokeLinecap="round" vectorEffect="non-scaling-stroke">
+                                            {isPlaying && <animateTransform attributeName="transform" type="translate" from="0 0" to="-40 0" dur="2s" repeatCount="indefinite" />}
+                                        </path>
+                                    </svg>
+                                </div>
+                                <div className="absolute h-5 w-5 rounded-full shadow-lg border-2 z-20 transition-transform hover:scale-125 bg-white border-indigo-500" style={{ left: `${progressPercent}%`, transform: 'translateX(-50%)' }} />
+                                <input type="range" min={0} max={duration || 100} value={activeTime} onMouseDown={() => setIsSeeking(true)} onMouseUp={() => setIsSeeking(false)} onTouchStart={() => setIsSeeking(true)} onTouchEnd={() => setIsSeeking(false)} onChange={(e) => { const val = Number(e.target.value); setLocalSeekTime(val); onSeek(val); }} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-50" />
+                                <div className={`absolute top-10 w-full flex justify-between text-[10px] font-mono font-bold uppercase tracking-widest ${textSubColor}`}><span>{formatTime(activeTime)}</span><span>{formatTime(duration)}</span></div>
+                            </div>
+                        </div>
+
+                        <div className="w-full flex items-center space-x-3 mb-8 px-2">
+                            <button onClick={() => onVolumeChange(volume === 0 ? 0.8 : 0)} className={`${textSubColor} hover:${textColor} transition-colors`}>{volume === 0 ? <VolumeX size={18} /> : volume < 0.5 ? <Volume1 size={18} /> : <Volume2 size={18} />}</button>
+                            <div className="flex-1 relative h-6 flex items-center group">
+                                <div className={`absolute w-full h-1.5 rounded-full overflow-hidden ${isLightMode ? 'bg-slate-200' : 'bg-white/10'}`}><div className={`h-full transition-all duration-75 ease-out ${isLightMode ? 'bg-indigo-500' : 'bg-indigo-400'}`} style={{ width: `${volume * 100}%` }} /></div>
+                                <input type="range" min="0" max="1" step="0.01" value={volume} onChange={(e) => onVolumeChange(Number(e.target.value))} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                                <div className="absolute h-4 w-4 bg-white rounded-full shadow-md pointer-events-none transition-all duration-75" style={{ left: `calc(${volume * 100}% - 8px)` }} />
+                            </div>
+                        </div>
+
+                        <div className="w-full flex items-center justify-between mb-4">
+                            <button onClick={onShuffle} className={`${textSubColor} hover:${textColor} transition-colors p-2 active:scale-95`}><Shuffle size={20} /></button>
+                            <div className="flex items-center space-x-6">
+                                <button onClick={onPrev} className={`${isLightMode ? 'text-slate-700 hover:text-indigo-600' : 'text-white/80 hover:text-white'} hover:scale-110 transition-all active:scale-90 p-2`}><SkipBack size={36} fill="currentColor" /></button>
+                                <button onClick={onPlayPause} className={`w-20 h-20 rounded-[2.5rem] flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition-all ${isLightMode ? 'bg-indigo-600 text-white' : 'bg-white text-black'}`}>{isPlaying ? <Pause size={32} fill="currentColor" /> : <Play size={32} fill="currentColor" className="ml-1" />}</button>
+                                <button onClick={onNext} className={`${isLightMode ? 'text-slate-700 hover:text-indigo-600' : 'text-white/80 hover:text-white'} hover:scale-110 transition-all active:scale-90 p-2`}><SkipForward size={36} fill="currentColor" /></button>
+                            </div>
+                            <button className={`${textSubColor} hover:${textColor} transition-colors p-2`}><Repeat size={20} /></button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const Library = ({ tracks, onPlay, onToggleLike, currentTrackId }) => {
+            const [activeTab, setActiveTab] = useState('songs');
+            const filteredTracks = useMemo(() => activeTab === 'liked' ? tracks.filter(t => t.isLiked) : tracks, [activeTab, tracks]);
+            const groupedItems = useMemo(() => {
+                if (activeTab === 'songs' || activeTab === 'liked') return null;
+                const groups = {};
+                tracks.forEach(t => {
+                    const key = activeTab === 'albums' ? t.album : t.artist;
+                    if (!groups[key]) groups[key] = [];
+                    groups[key].push(t);
+                });
+                return groups;
+            }, [activeTab, tracks]);
+
+            const renderTabs = () => (
+                <div className="flex space-x-6 overflow-x-auto pb-4 mb-2 no-scrollbar">
+                    {[{ id: 'songs', label: 'Songs', icon: Music }, { id: 'albums', label: 'Albums', icon: Disc }, { id: 'artists', label: 'Artists', icon: Mic2 }, { id: 'liked', label: 'Liked', icon: Heart }].map((tab) => {
+                        const isActive = activeTab === tab.id; const Icon = tab.icon;
+                        return <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={`flex items-center space-x-2 px-4 py-2 rounded-full transition-all whitespace-nowrap ${isActive ? 'bg-white/10 text-white font-bold border border-white/20' : 'text-white/50 hover:text-white hover:bg-white/5'}`}><Icon size={16} className={isActive ? 'text-indigo-400' : ''} /><span>{tab.label}</span></button>;
+                    })}
+                </div>
+            );
+
+            const renderContent = () => {
+                if (activeTab === 'songs' || activeTab === 'liked') {
+                    if (filteredTracks.length === 0) return <div className="flex flex-col items-center justify-center h-64 text-white/30"><Music size={48} className="mb-4 opacity-50" /><p>No tracks found</p></div>;
+                    return <div className="space-y-2 pb-32">{filteredTracks.map((track) => {
+                        const originalIndex = tracks.findIndex(t => t.id === track.id);
+                        const isPlaying = currentTrackId === track.id;
+                        return (
+                            <div key={track.id} onClick={() => onPlay(originalIndex)} className={`group flex items-center justify-between p-3 rounded-2xl transition-all cursor-pointer ${isPlaying ? 'bg-white/10 border border-white/10 shadow-lg' : 'hover:bg-white/5 border border-transparent'}`}>
+                                <div className="flex items-center flex-1 min-w-0">
+                                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center mr-4 shrink-0 transition-colors ${isPlaying ? 'bg-indigo-500' : 'bg-white/5 group-hover:bg-white/10'}`}>{isPlaying ? <div className="w-2 h-2 bg-white rounded-full animate-pulse" /> : <Music size={20} className="text-white/50" />}</div>
+                                    <div className="truncate"><h4 className={`font-semibold truncate ${isPlaying ? 'text-indigo-300' : 'text-white'}`}>{track.title}</h4><p className="text-xs text-white/50 truncate">{track.artist} • {track.album}</p></div>
+                                </div>
+                                <button onClick={(e) => onToggleLike(track.id, e)} className={`p-3 rounded-full transition-all active:scale-90 ${track.isLiked ? 'text-pink-500' : 'text-white/20 hover:text-white/60'}`}><Heart size={20} fill={track.isLiked ? "currentColor" : "none"} /></button>
+                            </div>
+                        );
+                    })}</div>;
+                }
+                return <div className="grid grid-cols-2 gap-4 pb-32">{Object.entries(groupedItems || {}).map(([name, groupTracks]) => (
+                    <div key={name} onClick={() => onPlay(tracks.indexOf(groupTracks[0]))} className="bg-white/5 hover:bg-white/10 p-4 rounded-3xl border border-white/5 cursor-pointer active:scale-95 transition-all">
+                        <div className="aspect-square bg-gradient-to-br from-indigo-900/50 to-purple-900/50 rounded-2xl mb-3 flex items-center justify-center relative overflow-hidden group">
+                            <Disc size={40} className="text-white/20 group-hover:rotate-12 transition-transform duration-500" />
+                            <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"><Play fill="white" className="text-white" /></div>
+                        </div>
+                        <h3 className="font-bold text-white truncate">{name}</h3><p className="text-xs text-white/50">{groupTracks.length} tracks</p>
+                    </div>
+                ))}</div>;
+            };
+
+            return <div className="h-full flex flex-col px-4">{renderTabs()}<div className="flex-1 overflow-y-auto no-scrollbar">{renderContent()}</div></div>;
+        };
+
+        const Settings = ({ settings, onUpdateSettings, onBack, onImportFolder, onRefreshLibrary, trackCount }) => {
+            const [isRefreshing, setIsRefreshing] = useState(false);
+            const folderInputRef = useRef(null);
+            const themes = [{ id: 'burgundy', color: '#4a1c1c' }, { id: 'midnight', color: '#0f172a' }, { id: 'forest', color: '#064e3b' }, { id: 'ocean', color: '#1e3a8a' }];
+
+            const handleFolderChange = (e) => { if (e.target.files && e.target.files.length > 0) onImportFolder(e.target.files); };
+            const handleRefreshClick = () => { setIsRefreshing(true); onRefreshLibrary(); setTimeout(() => setIsRefreshing(false), 1500); };
+            
+            const textPrimary = settings.isLightMode ? 'text-slate-800' : 'text-white';
+            const textSecondary = settings.isLightMode ? 'text-slate-500' : 'text-white/70';
+            const bgCard = settings.isLightMode ? 'bg-white/60 border-slate-200' : 'bg-white/5 border-white/5';
+            const iconColor = settings.isLightMode ? 'text-slate-600' : 'text-white';
+
+            return (
+                <div className={`h-full flex flex-col p-6 animate-fade-in overflow-y-auto no-scrollbar ${settings.isLightMode ? 'text-slate-800' : 'text-white'}`}>
+                    <div className="flex items-center mb-8 shrink-0"><button onClick={onBack} className={`p-2 -ml-2 rounded-full mr-2 transition-colors ${settings.isLightMode ? 'hover:bg-slate-200' : 'hover:bg-white/10'}`}><ArrowLeft className={iconColor} /></button><h2 className={`text-2xl font-bold ${textPrimary}`}>Settings</h2></div>
+                    <div className="space-y-8 pb-10">
+                        <section>
+                            <div className="flex items-center space-x-2 mb-4 text-indigo-400"><Palette size={20} /><h3 className="font-bold uppercase tracking-wider text-sm">Appearance</h3></div>
+                            <div className={`${bgCard} rounded-3xl p-5 border space-y-6 shadow-sm`}>
+                                <div className="flex items-center justify-between"><div className="flex items-center space-x-3"><div className={`p-2 rounded-lg ${settings.isLightMode ? 'bg-orange-100 text-orange-500' : 'bg-indigo-500/20 text-indigo-300'}`}>{settings.isLightMode ? <Sun size={20} /> : <Moon size={20} />}</div><div className="flex flex-col"><span className={`text-sm font-medium ${textPrimary}`}>App Theme</span><span className={`text-xs ${textSecondary}`}>{settings.isLightMode ? 'Light Mode' : 'Dark Mode'}</span></div></div><button onClick={() => onUpdateSettings({ ...settings, isLightMode: !settings.isLightMode })} className={`w-12 h-6 rounded-full p-1 transition-colors ${settings.isLightMode ? 'bg-slate-300' : 'bg-indigo-600'}`}><div className={`w-4 h-4 rounded-full shadow-md transition-transform flex items-center justify-center ${settings.isLightMode ? 'translate-x-6 bg-white' : 'translate-x-0 bg-white'}`}></div></button></div>
+                                <div className={`h-px ${settings.isLightMode ? 'bg-slate-200' : 'bg-white/5'}`} />
+                                <div><label className={`text-sm mb-3 block ${textSecondary}`}>Player Style</label><div className="grid grid-cols-2 gap-3"><button onClick={() => onUpdateSettings({ ...settings, playerThemeMode: 'solid' })} className={`p-4 rounded-xl border flex flex-col items-center justify-center space-y-2 transition-all ${settings.playerThemeMode === 'solid' ? (settings.isLightMode ? 'bg-indigo-50 text-indigo-600 border-indigo-200' : 'bg-indigo-500/20 border-indigo-500 text-white') : (settings.isLightMode ? 'bg-slate-50 border-transparent text-slate-500' : 'bg-white/5 border-transparent opacity-60 hover:opacity-100')}`}><Box size={24} /><span className="text-xs font-bold">Solid</span></button><button onClick={() => onUpdateSettings({ ...settings, playerThemeMode: 'adaptive' })} className={`p-4 rounded-xl border flex flex-col items-center justify-center space-y-2 transition-all ${settings.playerThemeMode === 'adaptive' ? (settings.isLightMode ? 'bg-pink-50 text-pink-600 border-pink-200' : 'bg-pink-500/20 border-pink-500 text-white') : (settings.isLightMode ? 'bg-slate-50 border-transparent text-slate-500' : 'bg-white/5 border-transparent opacity-60 hover:opacity-100')}`}><ImageIcon size={24} /><span className="text-xs font-bold">Adaptive</span></button></div></div>
+                                {settings.playerThemeMode === 'adaptive' && <div className={`animate-fade-in space-y-4 p-4 rounded-xl border ${settings.isLightMode ? 'bg-slate-100 border-slate-200' : 'bg-black/20 border-white/5'}`}><div className="flex items-center space-x-2 text-pink-400 mb-2"><Sparkles size={14} /><span className="text-xs font-bold uppercase tracking-wider">Effect Settings</span></div><div><div className="flex justify-between items-center mb-2"><div className={`flex items-center space-x-2 ${textSecondary}`}><Droplet size={14} /><label className="text-xs font-medium">Color Intensity</label></div><span className={`text-xs px-2 py-0.5 rounded ${settings.isLightMode ? 'bg-white text-slate-500' : 'bg-white/10 text-white/50'}`}>{settings.adaptiveSaturation}%</span></div><input type="range" min="0" max="100" value={settings.adaptiveSaturation} onChange={(e) => onUpdateSettings({ ...settings, adaptiveSaturation: Number(e.target.value) })} className="w-full h-1.5 bg-gray-200/50 rounded-lg appearance-none cursor-pointer accent-pink-500" /></div><div className="flex items-center justify-between pt-2"><span className={`text-xs font-medium ${textSecondary}`}>Ambient Glow Effect</span><button onClick={() => onUpdateSettings({ ...settings, enableAmbientEffect: !settings.enableAmbientEffect })} className={`w-8 h-4 rounded-full p-0.5 transition-colors ${settings.enableAmbientEffect ? 'bg-emerald-500' : (settings.isLightMode ? 'bg-slate-300' : 'bg-white/10')}`}><div className={`w-3 h-3 bg-white rounded-full shadow-md transition-transform ${settings.enableAmbientEffect ? 'translate-x-4' : 'translate-x-0'}`} /></button></div></div>}
+                                {settings.playerThemeMode === 'solid' && <div className="animate-fade-in"><label className={`text-sm mb-3 block ${textSecondary}`}>Accent Color</label><div className="grid grid-cols-4 gap-3">{themes.map((t) => <button key={t.id} onClick={() => onUpdateSettings({ ...settings, theme: t.id })} className={`aspect-square rounded-2xl flex items-center justify-center border-2 transition-all ${settings.theme === t.id ? (settings.isLightMode ? 'border-slate-800 scale-105' : 'border-white scale-105') : 'border-transparent opacity-70 hover:opacity-100'}`} style={{ backgroundColor: t.color }}>{settings.theme === t.id && <div className="w-2 h-2 bg-white rounded-full shadow-lg" />}</button>)}</div></div>}
+                            </div>
+                        </section>
+                        <section>
+                            <div className="flex items-center space-x-2 mb-4 text-rose-400"><FolderOpen size={20} /><h3 className="font-bold uppercase tracking-wider text-sm">Library</h3></div>
+                            <div className={`${bgCard} rounded-3xl p-5 border space-y-4 shadow-sm`}>
+                                <div className="flex flex-col space-y-2"><label className={`text-sm ${textSecondary}`}>Source Directory</label><button onClick={() => folderInputRef.current?.click()} className={`flex items-center justify-between w-full p-4 rounded-xl transition-all border group ${settings.isLightMode ? 'bg-white hover:bg-slate-50 border-slate-200' : 'bg-white/5 hover:bg-white/10 border-white/5'}`}><div className="flex items-center space-x-3"><div className="p-2 bg-rose-500/20 rounded-lg text-rose-500 group-hover:scale-110 transition-transform"><FolderOpen size={20} /></div><div className="text-left"><span className={`block font-medium ${textPrimary}`}>Import Tracks</span><span className={`text-xs ${textSecondary}`}>Select folder</span></div></div><div className={`text-xs px-2 py-1 rounded-md ${settings.isLightMode ? 'bg-slate-100 text-slate-500' : 'bg-white/10 text-white/50'}`}>Browse</div></button><input type="file" ref={folderInputRef} webkitdirectory="" directory="" multiple className="hidden" onChange={handleFolderChange} /></div>
+                                <div className={`h-px ${settings.isLightMode ? 'bg-slate-200' : 'bg-white/5'} my-2`} />
+                                <div className="flex items-center justify-between"><div className="flex flex-col"><span className={`text-sm font-medium ${textPrimary}`}>Status</span><span className={`text-xs ${textSecondary}`}>{trackCount} tracks ready</span></div><button onClick={handleRefreshClick} disabled={isRefreshing} className={`p-3 rounded-xl transition-all flex items-center space-x-2 ${isRefreshing ? 'bg-emerald-500/20 text-emerald-500' : (settings.isLightMode ? 'bg-slate-100 hover:bg-slate-200 text-slate-600' : 'bg-white/5 hover:bg-white/10 text-white')}`}>{isRefreshing ? <CheckCircle size={18} className="animate-pulse" /> : <RefreshCw size={18} className={isRefreshing ? 'animate-spin' : ''} />}<span className="text-xs font-bold">{isRefreshing ? 'Synced' : 'Refresh'}</span></button></div>
+                            </div>
+                        </section>
+                    </div>
+                </div>
+            );
+        };
+
+        const SplashScreen = ({ fadeOut, onAnimationEnd }) => (
+            <div className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0f172a] transition-opacity duration-1000 ${fadeOut ? 'opacity-0 pointer-events-none' : 'opacity-100'}`} onTransitionEnd={onAnimationEnd}>
+                <div className={`relative flex items-center justify-center mb-6 transition-transform duration-1000 ${fadeOut ? 'scale-150' : 'scale-100'}`}>
+                    <div className="absolute inset-0 bg-indigo-500/20 blur-3xl rounded-full animate-pulse"></div>
+                    <Disc size={80} className="text-indigo-400 animate-spin-slow relative z-10" />
+                    <div className="absolute inset-0 border-2 border-indigo-500/30 rounded-full animate-ping" style={{ animationDuration: '3s' }}></div>
+                </div>
+                <h1 className={`text-4xl font-bold tracking-tighter text-transparent bg-clip-text bg-gradient-to-r from-indigo-200 to-rose-200 transition-all duration-1000 delay-100 ${fadeOut ? 'translate-y-10 opacity-0' : 'translate-y-0 opacity-100'}`}>NEBULA</h1>
+                <p className={`text-indigo-400/50 mt-2 text-sm font-mono transition-all duration-1000 delay-200 ${fadeOut ? 'translate-y-10 opacity-0' : 'translate-y-0 opacity-100'}`}>Pure Sound Experience</p>
+            </div>
+        );
+
+        const App = () => {
+            const [showSplash, setShowSplash] = useState(true);
+            const [fadeSplash, setFadeSplash] = useState(false);
+            const [tracks, setTracks] = useState([]);
+            const [currentTrackIndex, setCurrentTrackIndex] = useState(-1);
+            const [isPlayerOpen, setIsPlayerOpen] = useState(false);
+            const [activeView, setActiveView] = useState('library');
+            const [settings, setSettings] = useState({ theme: 'burgundy', isLightMode: false, crossfadeDuration: 3, showNavBar: true, playerThemeMode: 'solid', adaptiveBrightness: 25, adaptiveSaturation: 40, enableAmbientEffect: true, equalizer: { bass: 0, mid: 0, treble: 0, is3DMode: false, preset: 'flat' } });
+            const [aiState, setAiState] = useState({ isLoading: false, error: null, generatedText: null, isPlayingVoice: false, isFetchingLyrics: false });
+
+            useEffect(() => { const timer = setTimeout(() => setFadeSplash(true), 2500); return () => clearTimeout(timer); }, []);
+            const handleSplashEnd = () => setShowSplash(false);
+            
+            const { activePlayer, playTrack: enginePlayTrack, togglePlayPause, seek, playState, currentTime, duration, volume, setVolume } = useCrossfadePlayer(settings.crossfadeDuration);
+            const { getFrequencyData } = useAudioProcessing(activePlayer, settings.equalizer);
+            const aiVoiceContextRef = useRef(null);
+            const currentTrack = currentTrackIndex !== -1 ? tracks[currentTrackIndex] : null;
+
+            useEffect(() => {
+                if ('mediaSession' in navigator && currentTrack) {
+                    navigator.mediaSession.metadata = new MediaMetadata({ title: currentTrack.title, artist: currentTrack.artist, album: currentTrack.album || 'NEBULA', artwork: [{ src: 'https://cdn-icons-png.flaticon.com/512/3844/3844724.png', sizes: '512x512', type: 'image/png' }] });
+                    navigator.mediaSession.setActionHandler('play', () => togglePlayPause());
+                    navigator.mediaSession.setActionHandler('pause', () => togglePlayPause());
+                    navigator.mediaSession.setActionHandler('previoustrack', () => handlePrev());
+                    navigator.mediaSession.setActionHandler('nexttrack', () => handleNext());
+                    navigator.mediaSession.setActionHandler('seekto', (details) => { if (details.seekTime !== undefined) seek(details.seekTime); });
+                }
+            }, [currentTrack, playState]);
+
+            useEffect(() => { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = playState === 1 ? 'playing' : 'paused'; }, [playState]);
+
+            const processFiles = (files) => {
+                const newTracks = Array.from(files).filter(file => file.type.startsWith('audio/')).map((file) => {
+                    let artist = "Unknown Artist"; let title = file.name.replace(/\.[^/.]+$/, "");
+                    if (title.includes(" - ")) { const parts = title.split(" - "); if (parts.length >= 2) { artist = parts[0].trim(); title = parts.slice(1).join(" - ").trim(); } }
+                    return { id: crypto.randomUUID(), file, title, artist, album: "Unknown Album", url: URL.createObjectURL(file), duration: 0, isLiked: false };
+                });
+                if (newTracks.length > 0) setTracks((prev) => { const existingNames = new Set(prev.map(t => t.file.name)); const uniqueNew = newTracks.filter(t => !existingNames.has(t.file.name)); return [...prev, ...uniqueNew]; });
+            };
+
+            const handleFileUpload = (event) => { if (event.target.files) processFiles(event.target.files); };
+            const handleFolderImport = (files) => processFiles(files);
+            const handleRefreshLibrary = () => console.log("Library refreshed");
+            const playIndex = (index) => { if (index >= 0 && index < tracks.length) { setCurrentTrackIndex(index); enginePlayTrack(tracks[index]); setAiState(prev => ({ ...prev, generatedText: null, error: null })); } };
+            const handleNext = () => { if (tracks.length === 0) return; playIndex((currentTrackIndex + 1) % tracks.length); };
+            const handlePrev = () => { if (tracks.length === 0) return; playIndex(currentTrackIndex === 0 ? tracks.length - 1 : currentTrackIndex - 1); };
+            const handleShuffle = () => { if (tracks.length === 0) return; const shuffledTracks = [...tracks]; for (let i = shuffledTracks.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [shuffledTracks[i], shuffledTracks[j]] = [shuffledTracks[j], shuffledTracks[i]]; } setTracks(shuffledTracks); setCurrentTrackIndex(0); enginePlayTrack(shuffledTracks[0]); setAiState(prev => ({ ...prev, generatedText: null, error: null })); };
+            const toggleLike = (id, e) => { e?.stopPropagation(); setTracks(prev => prev.map(t => t.id === id ? { ...t, isLiked: !t.isLiked } : t)); };
+            const formatTime = (time) => { if (isNaN(time)) return "0:00"; const minutes = Math.floor(time / 60); const seconds = Math.floor(time % 60); return `${minutes}:${seconds.toString().padStart(2, '0')}`; };
+
+            const handleFetchLyrics = async () => {
+                if (!currentTrack || currentTrack.lyrics) return;
+                setAiState(prev => ({ ...prev, isFetchingLyrics: true }));
+                try {
+                    const lyricLines = await fetchLyrics(currentTrack.title, currentTrack.artist, duration);
+                    setTracks(prev => prev.map(t => t.id === currentTrack.id ? { ...t, lyrics: lyricLines } : t));
+                } catch (e) { console.error("Lyrics failed", e); } 
+                finally { setAiState(prev => ({ ...prev, isFetchingLyrics: false })); }
+            };
+
+            const handleAiAction = async () => {
+                if (!currentTrack) return;
+                setAiState(prev => ({ ...prev, isLoading: true }));
+                try {
+                    const response = await generateDJIntro(currentTrack.title, currentTrack.artist);
+                    if (response.text) setAiState(prev => ({ ...prev, generatedText: response.text, isLoading: false }));
+                    // Audio Playback logic for DJ omitted for simple standalone (browser audio decoding via fetch/blob is complex with mock env)
+                } catch (e) { setAiState(prev => ({ ...prev, isLoading: false, error: "AI failed" })); }
+            };
+
+            const getThemeColors = () => {
+                if (settings.isLightMode) return 'bg-slate-50 text-slate-800';
+                if (settings.playerThemeMode === 'solid' || !currentTrack) {
+                    switch(settings.theme) {
+                        case 'midnight': return 'bg-slate-900 text-slate-200';
+                        case 'forest': return 'bg-[#064e3b] text-emerald-100';
+                        case 'ocean': return 'bg-[#1e3a8a] text-blue-100';
+                        case 'burgundy': default: return 'bg-[#2a0a0a] text-rose-100'; 
+                    }
+                }
+                return 'text-white bg-black';
+            };
+
+            const getAccentColor = () => {
+                if (settings.isLightMode) return 'text-indigo-600 bg-white shadow-sm';
+                if (settings.playerThemeMode === 'adaptive' && currentTrack) return 'text-white bg-white/20';
+                switch(settings.theme) {
+                    case 'midnight': return 'text-indigo-400';
+                    case 'forest': return 'text-emerald-400';
+                    case 'ocean': return 'text-blue-400';
+                    case 'burgundy': default: return 'text-rose-400';
+                }
+            };
+
+            const adaptiveTheme = useMemo(() => {
+                if (!currentTrack || settings.playerThemeMode === 'solid') return null;
+                const str = currentTrack.title + currentTrack.artist + (currentTrack.album || 'unknown');
+                let hash = 0; for (let i = 0; i < str.length; i++) hash = str.charCodeAt(i) + ((hash << 5) - hash);
+                const h = Math.abs(hash % 360);
+                const s = settings.adaptiveSaturation; const l = settings.isLightMode ? 90 : settings.adaptiveBrightness;
+                return { background: `hsl(${h}, ${s}%, ${l}%)`, accent: `hsl(${h}, ${Math.min(s + 30, 90)}%, ${settings.isLightMode ? 50 : Math.min(settings.adaptiveBrightness + 40, 80)}%)` };
+            }, [currentTrack, settings.playerThemeMode, settings.adaptiveBrightness, settings.adaptiveSaturation, settings.isLightMode]);
+
+            return (
+                <>
+                    {showSplash && <SplashScreen fadeOut={fadeSplash} onAnimationEnd={handleSplashEnd} />}
+                    <div className={`fixed inset-0 overflow-hidden font-sans transition-all duration-1000 ${getThemeColors()}`} style={adaptiveTheme ? { background: settings.isLightMode ? `linear-gradient(to bottom, ${adaptiveTheme.background} 0%, #ffffff 100%)` : `linear-gradient(to bottom, ${adaptiveTheme.background} 0%, #000000 100%)` } : {}}>
+                        {settings.playerThemeMode === 'adaptive' && settings.enableAmbientEffect && adaptiveTheme && <><div className="fixed top-[-30%] left-[-20%] w-[80%] h-[80%] rounded-full opacity-40 blur-[150px] pointer-events-none transition-colors duration-1000" style={{ backgroundColor: adaptiveTheme.accent }} /><div className="fixed bottom-[-30%] right-[-20%] w-[80%] h-[80%] rounded-full opacity-30 blur-[180px] pointer-events-none transition-colors duration-1000" style={{ backgroundColor: adaptiveTheme.background }} /></>}
+                        <header className="absolute top-0 left-0 right-0 h-24 flex items-center justify-between px-6 z-20 pt-safe bg-gradient-to-b from-black/5 to-transparent">
+                            <div className="flex items-center space-x-2"><div className={`p-2 rounded-xl transition-colors duration-500 ${getAccentColor()}`}><Disc size={24} /></div><h1 className="text-xl font-bold tracking-tight">NEBULA</h1></div>
+                            <div className="flex items-center space-x-4"><button onClick={() => setActiveView(activeView === 'library' ? 'settings' : 'library')} className={`p-2 rounded-full transition-colors ${settings.isLightMode ? 'hover:bg-slate-200 text-slate-700' : 'hover:bg-white/10'}`}><SettingsIcon size={24} /></button><label className={`p-3 rounded-full shadow-lg cursor-pointer transition-transform active:scale-95 ${settings.isLightMode ? 'bg-indigo-600 text-white hover:bg-indigo-700' : 'bg-white/10 text-white hover:bg-white/20'}`}><Plus size={24} /><input type="file" multiple accept="audio/*" onChange={handleFileUpload} className="hidden" /></label></div>
+                        </header>
+                        <main className={`absolute top-24 bottom-24 left-0 right-0 overflow-hidden transition-all duration-1000 pb-safe ${showSplash ? 'opacity-0 translate-y-10' : 'opacity-100 translate-y-0'}`}>
+                            {activeView === 'library' ? <div className={settings.isLightMode ? 'text-slate-900' : 'text-white'}><Library tracks={tracks} onPlay={playIndex} onToggleLike={toggleLike} currentTrackId={currentTrack?.id} /></div> : <Settings settings={settings} onUpdateSettings={setSettings} onBack={() => setActiveView('library')} onImportFolder={handleFolderImport} onRefreshLibrary={handleRefreshLibrary} trackCount={tracks.length} />}
+                        </main>
+                        {currentTrack && !isPlayerOpen && (
+                            <div onClick={() => setIsPlayerOpen(true)} className={`fixed bottom-6 left-4 right-4 h-16 backdrop-blur-xl border rounded-full flex items-center px-2 pr-4 shadow-2xl z-30 cursor-pointer animate-slide-up mb-safe ${settings.isLightMode ? 'bg-white/80 border-slate-200' : 'bg-white/10 border-white/10'}`}>
+                                <div className={`w-12 h-12 rounded-full flex items-center justify-center mr-3 shrink-0 ${playState === 1 ? 'animate-spin-slow' : ''} overflow-hidden border ${settings.isLightMode ? 'bg-slate-100 border-slate-200' : 'bg-black/40 border-white/10'}`}><Visualizer getFrequencyData={getFrequencyData} isPlaying={playState === 1} color={settings.isLightMode ? '#6366f1' : 'white'} /></div>
+                                <div className="flex-1 min-w-0 mr-4"><h4 className={`font-bold text-sm truncate ${settings.isLightMode ? 'text-slate-900' : 'text-white'}`}>{currentTrack.title}</h4><p className={`text-xs truncate ${settings.isLightMode ? 'text-slate-500' : 'text-white/50'}`}>{currentTrack.artist}</p></div>
+                                <button onClick={(e) => { e.stopPropagation(); togglePlayPause(); }} className={`w-10 h-10 rounded-full flex items-center justify-center hover:scale-105 active:scale-95 transition-all ${settings.isLightMode ? 'bg-indigo-600 text-white' : 'bg-white text-black'}`}>{playState === 1 ? <Pause size={18} fill="currentColor"/> : <Play size={18} fill="currentColor" className="ml-1" />}</button>
+                            </div>
+                        )}
+                        {isPlayerOpen && currentTrack && <FullPlayer track={currentTrack} isPlaying={playState === 1} currentTime={currentTime} duration={duration} volume={volume} onPlayPause={togglePlayPause} onNext={handleNext} onPrev={handlePrev} onSeek={seek} onVolumeChange={setVolume} onClose={() => setIsPlayerOpen(false)} onToggleLike={() => toggleLike(currentTrack.id)} getFrequencyData={getFrequencyData} aiState={aiState} onAiAction={handleAiAction} onFetchLyrics={handleFetchLyrics} themeColor={adaptiveTheme?.background} accentColor={adaptiveTheme?.accent} enableAmbient={settings.playerThemeMode === 'adaptive' && settings.enableAmbientEffect} eqSettings={settings.equalizer} onEqChange={(newEq) => setSettings(p => ({...p, equalizer: newEq}))} isLightMode={settings.isLightMode} onShuffle={handleShuffle} />}
+                        {settings.playerThemeMode === 'solid' && <><div className={`fixed top-[-20%] left-[-20%] w-[60%] h-[60%] rounded-full blur-[100px] pointer-events-none ${settings.isLightMode ? 'bg-indigo-200/50' : 'bg-white/5'}`} /><div className={`fixed bottom-[-20%] right-[-20%] w-[60%] h-[60%] rounded-full blur-[100px] pointer-events-none ${settings.isLightMode ? 'bg-rose-200/50' : 'bg-black/40'}`} /></>}
+                    </div>
+                </>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>

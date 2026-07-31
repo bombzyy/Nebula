@@ -1,0 +1,128 @@
+
+**ACT AS A SENIOR FRONTEND ENGINEER. BUILD THE "NEBULA" MUSIC PLAYER.**
+
+You are tasked with recreating the "NEBULA" web application. It is a high-fidelity local music player with AI features, advanced audio processing, and specific visual effects.
+
+**STRICT REQUIREMENT:** The result must be a pixel-perfect replica of the features and UI described below.
+
+---
+
+### **1. TECH STACK**
+- **Core:** React 19, Vite, TypeScript.
+- **Styling:** Tailwind CSS + Custom CSS (`styles/global.css`, `styles/animations.css`).
+- **Icons:** `lucide-react`.
+- **AI Integration:** `@google/genai` (Gemini 1.5/2.0 Flash/Pro).
+- **Audio Processing:** Native Web Audio API (`AudioContext`, `BiquadFilterNode`, `StereoPannerNode`, `OscillatorNode`, `AnalyserNode`).
+
+---
+
+### **2. GLOBAL CSS & ANIMATIONS**
+The app relies on two core CSS files:
+1.  **`styles/animations.css`**:
+    -   **`sway`**: Crucial for 3D Mode. 0%/100% (-15px, -3deg) -> 50% (15px, 3deg). Duration 6s.
+    -   **`spinSlow`**: Linear rotation 0-360deg, 8s infinite.
+    -   **`slideUp`**: TranslateY 100% -> 0%, Opacity 0 -> 1. Spring physics (cubic-bezier 0.16, 1, 0.3, 1).
+    -   **`fadeIn`**: Opacity 0 -> 1.
+2.  **`styles/global.css`**:
+    -   Env variables for safe-area-insets (`--sat`, `--sab`).
+    -   No-scrollbar utility.
+    -   Fixed body positioning to prevent bounce on mobile.
+    -   Theme Color: Background `#0f172a`, Text `#e2e8f0`.
+
+---
+
+### **3. AUDIO ENGINE ARCHITECTURE (Hooks)**
+
+#### **A. `hooks/useCrossfadePlayer.ts`**
+-   **Dual Player System:** Manage two `new Audio()` instances (`primary`, `secondary`) to enable gapless crossfading.
+-   **Crossfade Logic:**
+    -   When changing tracks, identify the *inactive* player. Set its src to new track.
+    -   Play inactive player.
+    -   Use `setInterval` to ramp Volume UP on new player and DOWN on old player over `crossfadeDuration` (default 3s).
+    -   Swap active/inactive references.
+
+#### **B. `hooks/useAudioProcessing.ts` (The 3D Engine)**
+-   **Audio Graph:** `Source` -> `BassFilter` (Lowshelf 200Hz) -> `MidFilter` (Peaking 1000Hz) -> `TrebleFilter` (Highshelf 3000Hz) -> `StereoPanner` -> `Analyser` -> `Destination`.
+-   **3D Surround Logic (`is3DMode`):**
+    -   **EQ Adjustments:** Automatically set Bass +4dB, Mid -3dB, Treble +6dB.
+    -   **LFO Auto-Panning:** Create an `OscillatorNode` (Sine wave, 0.3Hz). Connect it to a `GainNode` (Gain 0.8). Connect Gain to `StereoPanner.pan`.
+    -   **Result:** Audio physically moves Left <-> Right every ~3.3 seconds.
+
+---
+
+### **4. UI COMPONENT SPECIFICATIONS**
+
+#### **A. `FullPlayer.tsx` (The Main Interface)**
+This component overlays the entire screen with a slide-up animation.
+
+**Visual Layout:**
+1.  **Background:**
+    -   Dynamic Gradient based on song hash (calculated in App.tsx).
+    -   **Ambient Effect:** Two large `div` blobs (top-left, bottom-right) with heavy blur (`blur-[150px]`) that shift colors.
+2.  **Top Bar:** Chevron Down (Close), "NOW PLAYING" (uppercase, tracking-widest), Action Buttons (EQ, Lyrics, AI Sparkles).
+3.  **Album Art Container (Center):**
+    -   **Shape:** Large rounded square (`rounded-[2.5rem]`).
+    -   **Visualizer Overlay:** The `Visualizer` canvas sits *on top* of the album art with `opacity-60`.
+    -   **Spinning Disc:** Center `div` with `animate-spin-slow`.
+    -   **3D Sway Interaction:** IF `eqSettings.is3DMode` is TRUE, add the `animate-sway` class to the *entire* container. The art must physically rock left/right in sync with the audio panning.
+4.  **Timeline (The "Ripple"):**
+    -   **Structure:** An SVG `<path>` spanning 4000px width inside a container.
+    -   **Path Data (`d`):** A repeating Sine Wave. Use `Q` (quadratic bezier) and `T` (smooth quadratic) commands.
+        -   Amplitude: 6px. Wavelength: 40px.
+    -   **Animation:** `<animateTransform>` on the path. Type: `translate`. From `0 0` To `-40 0`. Duration `2s`.
+    -   **Effect:** The wave appears to flow continuously to the left.
+5.  **Shuffle Control:**
+    -   Implemented via `handleShuffle` in `App.tsx`.
+    -   Uses Fisher-Yates algorithm to randomize track array.
+    -   Resets `currentTrackIndex` to 0 and plays immediately.
+
+#### **B. `Visualizer.tsx` (Canvas)**
+-   **Data Source:** `Uint8Array` from `AnalyserNode`.
+-   **Rendering:**
+    -   Draw 48 vertical bars.
+    -   **Physics:** Use `smoothedHeights` array.
+        -   If `target > current`: Lerp factor 0.3 (Jump up fast).
+        -   If `target < current`: Lerp factor 0.12 (Fall down slow).
+    -   **Color:** Vertical Gradient. Top: `props.color`. Bottom: `props.color` with 25% alpha.
+    -   **Idle State:** If paused, bars decay to a flat line (height 2px).
+
+#### **C. `Equalizer.tsx`**
+-   **UI:** Glassmorphism card.
+-   **Sliders:** 3 Vertical Input Ranges (Bass, Mid, Treble).
+    -   Custom CSS: Hide default appearance. Use a `div` for the "fill" height and a custom "thumb" circle.
+-   **Presets:** Buttons for "Flat", "Bass", "Vocal", "Treble", "3D Surround".
+-   **3D Badge:** When 3D mode is active, show a pulsing badge "3D ON".
+
+---
+
+### **5. AI SERVICES (`services/geminiService.ts`)**
+
+1.  **Lyrics (`gemini-3-flash-preview`):**
+    -   **Prompt:** "Find lyrics for [Song] by [Artist]. Duration [X]s. Return JSON Array: `[{time: number, text: string}]`. Evenly distribute lines."
+    -   **Function:** `fetchLyrics`.
+2.  **DJ Intro (`gemini-3-flash-preview` + `gemini-2.5-flash-preview-tts`):**
+    -   **Step 1 (Text):** Generate a 1-sentence "Radio DJ" intro (max 15 words, high energy).
+    -   **Step 2 (Speech):** Convert text to speech using voice `Fenrir`.
+    -   **Playback:** Decode the raw PCM buffer (24kHz) and play it using Web Audio API. Implement "Audio Ducking" (lower music volume to 20% while DJ speaks, then restore).
+3.  **Trivia:** Generate 3 obscure facts about the track.
+
+---
+
+### **6. LIBRARY & SETTINGS**
+-   **Library:** Tabs for Songs/Albums/Artists. Grid view for Albums (square cards with gradients).
+-   **Settings:**
+    -   **Theme Engine:** "Solid" (Preset Colors) vs "Adaptive" (Extract hue from song title hash).
+    -   **Light Mode:** Toggle specific white/slate color schemes.
+
+### **7. IMPLEMENTATION INSTRUCTIONS**
+Use the details above to generate the file structure:
+- `App.tsx` (Main state, theme logic)
+- `components/FullPlayer.tsx` (UI, Ripples, Sway)
+- `components/Visualizer.tsx` (Canvas physics)
+- `hooks/useAudioProcessing.ts` (Nodes, LFO)
+- `hooks/useCrossfadePlayer.ts` (Audio logic)
+- `services/geminiService.ts` (AI calls)
+- `styles/animations.css` (Keyframes)
+- `styles/global.css` (Resets)
+
+Ensure the **Sway Animation** is strictly coupled with the `is3DMode` boolean in the Equalizer settings.

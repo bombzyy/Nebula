@@ -1,0 +1,1 @@
+See prompts/replication_master.txt for the full specification.
