@@ -1,1 +1,4 @@
-ÿôè§é^½é[º)]~)^Â«{*.q©Úu×(ø º¶­Š‰è¦Ø¨Ç(šj'¶†¥–Ë›úšèç-³ù¨vé^´îŠW
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+    id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+}
