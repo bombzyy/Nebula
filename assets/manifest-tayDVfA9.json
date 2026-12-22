@@ -1,0 +1,10 @@
+{
+  "name": "NEBULA",
+  "short_name": "NEBULA",
+  "description": "Seamless glass music player with Audius discovery, YouTube audio streaming, and kinetic word-synced lyrics.",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#07090f",
+  "theme_color": "#07090f",
+  "orientation": "portrait"
+}
