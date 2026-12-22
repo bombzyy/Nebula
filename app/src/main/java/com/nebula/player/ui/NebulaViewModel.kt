@@ -345,11 +345,12 @@ class NebulaViewModel(application: Application) : AndroidViewModel(application) 
         fetchLyricsFor(normalized, forceRefresh = false)
     }
 
-    fun fetchLyricsFor(track: Track = _ui.value.currentTrack ?: return, forceRefresh: Boolean = false) {
+    fun fetchLyricsFor(track: Track? = _ui.value.currentTrack, forceRefresh: Boolean = false) {
+        val target = track ?: return
         viewModelScope.launch {
             _ui.update { it.copy(isFetchingLyrics = true) }
-            val result = lyricsRepo.fetchLyrics(track.title, track.artist, track.duration, forceRefresh)
-            if (_ui.value.currentTrack?.id == track.id) {
+            val result = lyricsRepo.fetchLyrics(target.title, target.artist, target.duration, forceRefresh)
+            if (_ui.value.currentTrack?.id == target.id) {
                 _ui.update {
                     it.copy(
                         lyrics = result.lines,

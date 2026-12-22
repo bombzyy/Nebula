@@ -78,7 +78,8 @@ class YouTubeRepository {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val videoId = extractVideoId(o.optString("id")) ?: continue
-                val title = o.optString("title").ifBlank { continue }
+                val title = o.optString("title").trim()
+                if (title.isBlank()) continue
                 add(
                     Track(
                         id = "youtube:$videoId",
