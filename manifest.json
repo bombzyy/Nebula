@@ -1,19 +1,10 @@
-
 {
   "name": "NEBULA",
   "short_name": "NEBULA",
-  "description": "A next-generation high-fidelity local music player.",
+  "description": "Seamless glass music player with Audius discovery, YouTube audio streaming, and kinetic word-synced lyrics.",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
-  "orientation": "portrait",
-  "icons": [
-    {
-      "src": "https://cdn-icons-png.flaticon.com/512/3844/3844724.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any maskable"
-    }
-  ]
+  "background_color": "#07090f",
+  "theme_color": "#07090f",
+  "orientation": "portrait"
 }

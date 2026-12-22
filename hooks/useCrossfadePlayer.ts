@@ -2,184 +2,317 @@ import { useRef, useState, useEffect, useCallback } from 'react';
 import { PlayState, Track } from '../types';
 
 export const useCrossfadePlayer = (crossfadeDuration: number) => {
-  const primaryRef = useRef<HTMLAudioElement>(new Audio());
-  const secondaryRef = useRef<HTMLAudioElement>(new Audio());
-  
-  // Track which element is currently the "active" one (foreground)
-  const activeIndexRef = useRef<0 | 1>(0); 
-  
-  // Track pending URL to handle race conditions
+  const primaryRef = useRef<HTMLAudioElement | null>(null);
+  const secondaryRef = useRef<HTMLAudioElement | null>(null);
+
+  if (!primaryRef.current) {
+    const a = new Audio();
+    a.preload = 'auto';
+    a.crossOrigin = 'anonymous';
+    primaryRef.current = a;
+  }
+  if (!secondaryRef.current) {
+    const b = new Audio();
+    b.preload = 'auto';
+    b.crossOrigin = 'anonymous';
+    secondaryRef.current = b;
+  }
+
+  const activeIndexRef = useRef<0 | 1>(0);
   const pendingTrackUrlRef = useRef<string | null>(null);
   const fadeIntervalRef = useRef<number | null>(null);
+  const rafRef = useRef<number>(0);
 
   const [playState, setPlayState] = useState<PlayState>(PlayState.STOPPED);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolumeState] = useState(0.8);
+  const [volume, setVolumeState] = useState(0.85);
+  const [endedTick, setEndedTick] = useState(0);
 
-  // Helper to get players
-  const getActivePlayer = () => activeIndexRef.current === 0 ? primaryRef.current : secondaryRef.current;
-  const getInactivePlayer = () => activeIndexRef.current === 0 ? secondaryRef.current : primaryRef.current;
+  const getActivePlayer = useCallback(
+    () => (activeIndexRef.current === 0 ? primaryRef.current! : secondaryRef.current!),
+    []
+  );
+  const getInactivePlayer = useCallback(
+    () => (activeIndexRef.current === 0 ? secondaryRef.current! : primaryRef.current!),
+    []
+  );
 
-  // Initialize listeners
+  // Smooth 60fps clock for kinetic word-by-word lyric choreography
   useEffect(() => {
-    const players = [primaryRef.current, secondaryRef.current];
-    
-    // Configure players
-    players.forEach(p => {
-        p.preload = "auto";
-        p.volume = volume;
-    });
+    if (playState !== PlayState.PLAYING) {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      return;
+    }
 
-    const handleTimeUpdate = () => {
-      // Only update time if it's coming from the active player
-      setCurrentTime(getActivePlayer().currentTime);
+    const tick = () => {
+      const active = getActivePlayer();
+      setCurrentTime(active.currentTime);
+      if (Number.isFinite(active.duration) && active.duration > 0) {
+        setDuration(active.duration);
+      }
+      rafRef.current = requestAnimationFrame(tick);
     };
 
-    const handleEnded = () => {
-      setPlayState(PlayState.STOPPED);
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-    
-    const handleDurationChange = () => {
-      setDuration(getActivePlayer().duration);
+  }, [playState, getActivePlayer]);
+
+  useEffect(() => {
+    const p0 = primaryRef.current!;
+    const p1 = secondaryRef.current!;
+    p0.volume = volume;
+    p1.volume = volume;
+
+    const bind = (el: HTMLAudioElement, index: 0 | 1) => {
+      const onTimeUpdate = () => {
+        if (activeIndexRef.current === index) {
+          setCurrentTime(el.currentTime);
+        }
+      };
+      const onDuration = () => {
+        if (activeIndexRef.current === index && Number.isFinite(el.duration) && el.duration > 0) {
+          setDuration(el.duration);
+        }
+      };
+      const onWaiting = () => {
+        if (activeIndexRef.current === index) setIsBuffering(true);
+      };
+      const onPlaying = () => {
+        if (activeIndexRef.current === index) {
+          setIsBuffering(false);
+          setPlaybackError(null);
+          setPlayState(PlayState.PLAYING);
+        }
+      };
+      const onPause = () => {
+        if (activeIndexRef.current === index && !el.ended) {
+          setPlayState(PlayState.PAUSED);
+        }
+      };
+      const onEnded = () => {
+        if (activeIndexRef.current === index) {
+          setPlayState(PlayState.STOPPED);
+          setEndedTick((t) => t + 1);
+        }
+      };
+      const onError = () => {
+        if (activeIndexRef.current === index) {
+          setIsBuffering(false);
+          setPlaybackError('Audio stream could not be played. Try another source.');
+          setPlayState(PlayState.PAUSED);
+        }
+      };
+
+      el.addEventListener('timeupdate', onTimeUpdate);
+      el.addEventListener('loadedmetadata', onDuration);
+      el.addEventListener('durationchange', onDuration);
+      el.addEventListener('waiting', onWaiting);
+      el.addEventListener('playing', onPlaying);
+      el.addEventListener('pause', onPause);
+      el.addEventListener('ended', onEnded);
+      el.addEventListener('error', onError);
+
+      return () => {
+        el.removeEventListener('timeupdate', onTimeUpdate);
+        el.removeEventListener('loadedmetadata', onDuration);
+        el.removeEventListener('durationchange', onDuration);
+        el.removeEventListener('waiting', onWaiting);
+        el.removeEventListener('playing', onPlaying);
+        el.removeEventListener('pause', onPause);
+        el.removeEventListener('ended', onEnded);
+        el.removeEventListener('error', onError);
+      };
     };
 
-    players.forEach(p => {
-      p.addEventListener('timeupdate', handleTimeUpdate);
-      p.addEventListener('ended', handleEnded);
-      p.addEventListener('loadedmetadata', handleDurationChange);
-    });
+    const cleanup0 = bind(p0, 0);
+    const cleanup1 = bind(p1, 1);
 
     return () => {
-      players.forEach(p => {
-        p.removeEventListener('timeupdate', handleTimeUpdate);
-        p.removeEventListener('ended', handleEnded);
-        p.removeEventListener('loadedmetadata', handleDurationChange);
-      });
+      cleanup0();
+      cleanup1();
       if (fadeIntervalRef.current) clearInterval(fadeIntervalRef.current);
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
   }, []);
 
   const setVolume = useCallback((val: number) => {
-    setVolumeState(val);
-    // If not currently fading, apply to active player
-    // If fading, we just let the next step of the interval handle it or update immediately
-    primaryRef.current.volume = val;
-    secondaryRef.current.volume = val;
+    const clamped = Math.max(0, Math.min(1, val));
+    setVolumeState(clamped);
+    if (primaryRef.current) primaryRef.current.volume = clamped;
+    if (secondaryRef.current) secondaryRef.current.volume = clamped;
   }, []);
 
-  const playTrack = useCallback(async (track: Track) => {
-    const currentUrl = track.url;
-    pendingTrackUrlRef.current = currentUrl;
+  const playTrack = useCallback(
+    async (track: Track) => {
+      const targetUrl = track.url;
+      pendingTrackUrlRef.current = targetUrl;
+      setPlaybackError(null);
+      setIsBuffering(true);
 
-    const active = getActivePlayer();
-    const inactive = getInactivePlayer();
+      const active = getActivePlayer();
+      const inactive = getInactivePlayer();
 
-    // If same track, just toggle/resume
-    if (active.src === track.url) {
-      if (active.paused) {
-        try {
+      const absoluteTarget = targetUrl.startsWith('/')
+        ? `${window.location.origin}${targetUrl}`
+        : targetUrl;
+
+      if (active.src === absoluteTarget) {
+        if (active.paused) {
+          try {
             await active.play();
             setPlayState(PlayState.PLAYING);
-        } catch (e) {
-            console.warn("Resume failed", e);
+            setIsBuffering(false);
+          } catch {
+            setPlaybackError('Playback blocked. Tap Play to start.');
+            setIsBuffering(false);
+          }
+        } else {
+          setIsBuffering(false);
         }
+        return;
       }
-      return;
-    }
 
-    // CROSSFADE LOGIC
-    if (fadeIntervalRef.current) {
+      if (fadeIntervalRef.current) {
         clearInterval(fadeIntervalRef.current);
         fadeIntervalRef.current = null;
-    }
+      }
 
-    inactive.src = track.url;
-    inactive.volume = 0; // Start silent
-    inactive.load();
-    
-    try {
+      // Reset duration immediately to hint from metadata while audio loads
+      setDuration(track.duration || 0);
+      setCurrentTime(0);
+
+      // Local blob URLs should not require crossOrigin
+      inactive.crossOrigin = targetUrl.startsWith('blob:') ? null : 'anonymous';
+      inactive.src = targetUrl;
+      inactive.volume = crossfadeDuration > 0 && !active.paused ? 0 : volume;
+      inactive.load();
+
+      try {
         await inactive.play();
-    } catch(e) {
-        if (pendingTrackUrlRef.current !== currentUrl) return;
-        console.error("Playback failed", e);
+      } catch {
+        if (pendingTrackUrlRef.current !== targetUrl) return;
+        setIsBuffering(false);
+        setPlaybackError('Stream unavailable or blocked. Try another track.');
         return;
-    }
+      }
 
-    if (pendingTrackUrlRef.current !== currentUrl) {
+      if (pendingTrackUrlRef.current !== targetUrl) {
         inactive.pause();
         return;
-    }
+      }
 
-    activeIndexRef.current = activeIndexRef.current === 0 ? 1 : 0;
-    setPlayState(PlayState.PLAYING);
-    setDuration(inactive.duration); 
+      const wasPlaying = !active.paused && active.currentTime > 0;
+      activeIndexRef.current = activeIndexRef.current === 0 ? 1 : 0;
+      setPlayState(PlayState.PLAYING);
+      setIsBuffering(false);
+      if (Number.isFinite(inactive.duration) && inactive.duration > 0) {
+        setDuration(inactive.duration);
+      }
 
-    const newActive = getActivePlayer(); 
-    const newInactive = getInactivePlayer(); 
+      const newActive = getActivePlayer();
+      const newInactive = getInactivePlayer();
 
-    const fadeTime = crossfadeDuration * 1000;
-    if (fadeTime === 0) {
+      const fadeTime = wasPlaying ? crossfadeDuration * 1000 : 0;
+      if (fadeTime <= 0) {
         newActive.volume = volume;
         newInactive.pause();
-        newInactive.volume = volume; 
+        newInactive.currentTime = 0;
+        newInactive.volume = volume;
         return;
-    }
+      }
 
-    const steps = 20;
-    const stepTime = fadeTime / steps;
-    const volStep = volume / steps;
+      const steps = 20;
+      const stepTime = fadeTime / steps;
+      const volStep = volume / steps;
+      let currentStep = 0;
 
-    let currentStep = 0;
-
-    fadeIntervalRef.current = window.setInterval(() => {
+      fadeIntervalRef.current = window.setInterval(() => {
         currentStep++;
-        const fadeOutVol = Math.max(0, volume - (currentStep * volStep));
-        const fadeInVol = Math.min(volume, currentStep * volStep);
-
-        try {
-            newInactive.volume = fadeOutVol;
-            newActive.volume = fadeInVol;
-        } catch (e) { /* ignore */ }
+        newInactive.volume = Math.max(0, volume - currentStep * volStep);
+        newActive.volume = Math.min(volume, currentStep * volStep);
 
         if (currentStep >= steps) {
-            if (fadeIntervalRef.current) clearInterval(fadeIntervalRef.current);
-            newInactive.pause();
-            newInactive.currentTime = 0;
-            newInactive.volume = volume; 
-            newActive.volume = volume; 
+          if (fadeIntervalRef.current) clearInterval(fadeIntervalRef.current);
+          fadeIntervalRef.current = null;
+          newInactive.pause();
+          newInactive.currentTime = 0;
+          newInactive.volume = volume;
+          newActive.volume = volume;
         }
-    }, stepTime);
-
-  }, [crossfadeDuration, volume]);
+      }, stepTime);
+    },
+    [crossfadeDuration, volume, getActivePlayer, getInactivePlayer]
+  );
 
   const togglePlayPause = useCallback(() => {
     const active = getActivePlayer();
+    if (!active.src) return;
     if (active.paused) {
-        active.play().then(() => setPlayState(PlayState.PLAYING)).catch(console.warn);
+      active
+        .play()
+        .then(() => {
+          setPlayState(PlayState.PLAYING);
+          setPlaybackError(null);
+        })
+        .catch(() => setPlaybackError('Tap again to resume playback.'));
     } else {
-        active.pause();
-        setPlayState(PlayState.PAUSED);
+      active.pause();
+      setPlayState(PlayState.PAUSED);
     }
+  }, [getActivePlayer]);
+
+  const pauseAll = useCallback(() => {
+    pendingTrackUrlRef.current = null;
+    if (fadeIntervalRef.current) {
+      clearInterval(fadeIntervalRef.current);
+      fadeIntervalRef.current = null;
+    }
+    try {
+      primaryRef.current?.pause();
+      secondaryRef.current?.pause();
+    } catch {
+      // ignore
+    }
+    setIsBuffering(false);
+    setPlaybackError(null);
+    setPlayState(PlayState.STOPPED);
   }, []);
 
-  const seek = useCallback((time: number) => {
-    const active = getActivePlayer();
-    if (Number.isFinite(time)) {
-        active.currentTime = time;
-        setCurrentTime(time);
-    }
-  }, []);
+  const seek = useCallback(
+    (time: number) => {
+      const active = getActivePlayer();
+      if (Number.isFinite(time) && active.src) {
+        const clamped = Math.max(0, Math.min(active.duration || time, time));
+        try {
+          active.currentTime = clamped;
+          setCurrentTime(clamped);
+        } catch {
+          // Ignore seek errors before metadata is loaded
+        }
+      }
+    },
+    [getActivePlayer]
+  );
 
   return {
-    activePlayer: getActivePlayer(), 
+    audioElements: [primaryRef.current!, secondaryRef.current!] as [HTMLAudioElement, HTMLAudioElement],
+    activePlayer: getActivePlayer(),
     playTrack,
     togglePlayPause,
+    pauseAll,
     seek,
     playState,
+    isBuffering,
+    playbackError,
     currentTime,
     duration,
     volume,
-    setVolume
+    setVolume,
+    endedTick,
   };
 };

@@ -1,155 +1,141 @@
-
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { EqualizerSettings } from '../types';
 
 export const useAudioProcessing = (
-  audioElement: HTMLAudioElement | null, 
+  audioElements: [HTMLAudioElement, HTMLAudioElement],
   eqSettings: EqualizerSettings
 ) => {
   const audioContextRef = useRef<AudioContext | null>(null);
-  const sourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const connectedElementsRef = useRef<WeakSet<HTMLAudioElement>>(new WeakSet());
   const analyserRef = useRef<AnalyserNode | null>(null);
-  
-  // Filters & Panner
+
   const bassFilterRef = useRef<BiquadFilterNode | null>(null);
   const midFilterRef = useRef<BiquadFilterNode | null>(null);
   const trebleFilterRef = useRef<BiquadFilterNode | null>(null);
   const pannerRef = useRef<StereoPannerNode | null>(null);
-  
-  // LFO for 3D Panning Effect
+
   const lfoRef = useRef<OscillatorNode | null>(null);
   const lfoGainRef = useRef<GainNode | null>(null);
-  
-  const [dataArray, setDataArray] = useState<Uint8Array | null>(null);
 
-  // Initialize Audio Context and Graph
+  const [dataArray, setDataArray] = useState<Uint8Array<ArrayBuffer> | null>(null);
+
   useEffect(() => {
-    if (!audioElement) return;
+    const ensureGraph = () => {
+      if (!audioContextRef.current) {
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!Ctx) return;
 
-    const initAudio = () => {
-        if (!audioContextRef.current) {
-            const Ctx = window.AudioContext || (window as any).webkitAudioContext;
-            audioContextRef.current = new Ctx();
-            
-            const ctx = audioContextRef.current;
-            const analyser = ctx.createAnalyser();
-            analyser.fftSize = 256;
-            analyser.smoothingTimeConstant = 0.8;
-            analyserRef.current = analyser;
+        const ctx = new Ctx();
+        audioContextRef.current = ctx;
 
-            // Create Filters
-            const bass = ctx.createBiquadFilter();
-            bass.type = 'lowshelf';
-            bass.frequency.value = 200; // Bass freq
-            
-            const mid = ctx.createBiquadFilter();
-            mid.type = 'peaking';
-            mid.Q.value = 1;
-            mid.frequency.value = 1000; // Mid freq
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.82;
+        analyserRef.current = analyser;
 
-            const treble = ctx.createBiquadFilter();
-            treble.type = 'highshelf';
-            treble.frequency.value = 3000; // Treble freq
+        const bass = ctx.createBiquadFilter();
+        bass.type = 'lowshelf';
+        bass.frequency.value = 200;
 
-            // Create Stereo Panner for 3D Effect
-            const panner = ctx.createStereoPanner();
+        const mid = ctx.createBiquadFilter();
+        mid.type = 'peaking';
+        mid.Q.value = 1;
+        mid.frequency.value = 1000;
 
-            bassFilterRef.current = bass;
-            midFilterRef.current = mid;
-            trebleFilterRef.current = treble;
-            pannerRef.current = panner;
+        const treble = ctx.createBiquadFilter();
+        treble.type = 'highshelf';
+        treble.frequency.value = 3200;
 
-            try {
-                // Connect Source -> Bass -> Mid -> Treble -> Panner -> Analyser -> Dest
-                const source = ctx.createMediaElementSource(audioElement);
-                source.connect(bass);
-                bass.connect(mid);
-                mid.connect(treble);
-                treble.connect(panner);
-                panner.connect(analyser);
-                analyser.connect(ctx.destination);
-                sourceRef.current = source;
-            } catch (e) {
-                // Ignore if already connected (HMR/Re-render safety)
-            }
+        const panner = ctx.createStereoPanner();
 
-            const bufferLength = analyser.frequencyBinCount;
-            setDataArray(new Uint8Array(bufferLength));
+        bass.connect(mid);
+        mid.connect(treble);
+        treble.connect(panner);
+        panner.connect(analyser);
+        analyser.connect(ctx.destination);
+
+        bassFilterRef.current = bass;
+        midFilterRef.current = mid;
+        trebleFilterRef.current = treble;
+        pannerRef.current = panner;
+
+        setDataArray(new Uint8Array(analyser.frequencyBinCount));
+      }
+
+      const ctx = audioContextRef.current;
+      const bass = bassFilterRef.current;
+      if (!ctx || !bass) return;
+
+      for (const el of audioElements) {
+        if (!connectedElementsRef.current.has(el)) {
+          try {
+            const source = ctx.createMediaElementSource(el);
+            source.connect(bass);
+            connectedElementsRef.current.add(el);
+          } catch {
+            // Element already attached
+          }
         }
+      }
+
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => undefined);
+      }
     };
 
-    const handlePlay = () => {
-        initAudio();
-        if (audioContextRef.current?.state === 'suspended') {
-            audioContextRef.current.resume();
-        }
+    const handlePlay = () => ensureGraph();
+
+    audioElements.forEach((el) => el.addEventListener('play', handlePlay));
+    return () => {
+      audioElements.forEach((el) => el.removeEventListener('play', handlePlay));
     };
+  }, [audioElements]);
 
-    audioElement.addEventListener('play', handlePlay);
-    return () => audioElement.removeEventListener('play', handlePlay);
-  }, [audioElement]);
-
-  // Update EQ and 3D Mode
   useEffect(() => {
-    if (!audioContextRef.current) return;
-    
-    const now = audioContextRef.current.currentTime;
-    const rampTime = 0.1;
+    const ctx = audioContextRef.current;
+    if (!ctx) return;
 
-    // 1. Apply EQ Gains
+    const now = ctx.currentTime;
+    const rampTime = 0.08;
+
     if (eqSettings.is3DMode) {
-        // 3D Mode: Boost Highs (Air) and Bass, cut Mids slightly + Auto Panning
-        bassFilterRef.current?.gain.setTargetAtTime(4, now, rampTime);
-        midFilterRef.current?.gain.setTargetAtTime(-3, now, rampTime);
-        trebleFilterRef.current?.gain.setTargetAtTime(6, now, rampTime);
+      bassFilterRef.current?.gain.setTargetAtTime(4, now, rampTime);
+      midFilterRef.current?.gain.setTargetAtTime(-3, now, rampTime);
+      trebleFilterRef.current?.gain.setTargetAtTime(6, now, rampTime);
     } else {
-        // Standard EQ
-        bassFilterRef.current?.gain.setTargetAtTime(eqSettings.bass, now, rampTime);
-        midFilterRef.current?.gain.setTargetAtTime(eqSettings.mid, now, rampTime);
-        trebleFilterRef.current?.gain.setTargetAtTime(eqSettings.treble, now, rampTime);
+      bassFilterRef.current?.gain.setTargetAtTime(eqSettings.bass, now, rampTime);
+      midFilterRef.current?.gain.setTargetAtTime(eqSettings.mid, now, rampTime);
+      trebleFilterRef.current?.gain.setTargetAtTime(eqSettings.treble, now, rampTime);
     }
 
-    // 2. Manage 3D Panning (Moving Sound L <-> R)
     if (eqSettings.is3DMode) {
-        // If LFO is not running, start it
-        if (!lfoRef.current) {
-            const ctx = audioContextRef.current;
-            const lfo = ctx.createOscillator();
-            lfo.type = 'sine';
-            lfo.frequency.value = 0.3; // Speed: 0.3Hz (~3.3 seconds per cycle)
-            
-            const gain = ctx.createGain();
-            gain.gain.value = 0.8; // Depth: Move 80% to Left and Right
+      if (!lfoRef.current && pannerRef.current) {
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = 0.28;
 
-            lfo.connect(gain);
-            
-            if (pannerRef.current) {
-                gain.connect(pannerRef.current.pan);
-            }
+        const gain = ctx.createGain();
+        gain.gain.value = 0.75;
 
-            lfo.start();
-            lfoRef.current = lfo;
-            lfoGainRef.current = gain;
-        }
-    } else {
-        // Stop LFO if it is running
-        if (lfoRef.current) {
-            try {
-                lfoRef.current.stop();
-                lfoRef.current.disconnect();
-                lfoGainRef.current?.disconnect();
-            } catch (e) { /* ignore cleanup errors */ }
-            
-            lfoRef.current = null;
-            lfoGainRef.current = null;
+        lfo.connect(gain);
+        gain.connect(pannerRef.current.pan);
+        lfo.start();
 
-            // Reset Panner to Center
-            if (pannerRef.current) {
-                pannerRef.current.pan.setTargetAtTime(0, now, 0.2);
-            }
-        }
+        lfoRef.current = lfo;
+        lfoGainRef.current = gain;
+      }
+    } else if (lfoRef.current) {
+      try {
+        lfoRef.current.stop();
+        lfoRef.current.disconnect();
+        lfoGainRef.current?.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+      lfoRef.current = null;
+      lfoGainRef.current = null;
+      pannerRef.current?.pan.setTargetAtTime(0, now, 0.2);
     }
-
   }, [eqSettings.bass, eqSettings.mid, eqSettings.treble, eqSettings.is3DMode]);
 
   const getFrequencyData = useCallback(() => {

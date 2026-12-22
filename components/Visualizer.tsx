@@ -69,19 +69,38 @@ const Visualizer: React.FC<VisualizerProps> = ({ getFrequencyData, isPlaying, co
 
     let hasActivity = false;
 
-    if (data && isPlaying) {
-      // Sample the frequency data into our fixed bar count
-      const step = Math.floor(data.length / barCount);
-      for (let i = 0; i < barCount; i++) {
-        // Focus on middle-lower frequencies for more "musical" movement
-        const dataIndex = Math.floor(i * step * 0.8); 
-        const targetHeight = (data[dataIndex] / 255) * height * 0.9;
-        
-        // Dynamic lerp: rises quickly (0.3), falls slowly (0.12) for smooth physics
-        const lerpFactor = targetHeight > smoothedHeights.current[i] ? 0.3 : 0.12;
-        smoothedHeights.current[i] += (targetHeight - smoothedHeights.current[i]) * lerpFactor;
-        
-        if (smoothedHeights.current[i] > 0.5) hasActivity = true;
+    if (isPlaying) {
+      let maxEnergy = 0;
+      if (data) {
+        for (let k = 0; k < Math.min(32, data.length); k++) {
+          if (data[k] > maxEnergy) maxEnergy = data[k];
+        }
+      }
+
+      if (data && maxEnergy > 2) {
+        const step = Math.floor(data.length / barCount);
+        for (let i = 0; i < barCount; i++) {
+          const dataIndex = Math.floor(i * step * 0.8);
+          const targetHeight = (data[dataIndex] / 255) * height * 0.9;
+          const lerpFactor = targetHeight > smoothedHeights.current[i] ? 0.3 : 0.12;
+          smoothedHeights.current[i] += (targetHeight - smoothedHeights.current[i]) * lerpFactor;
+          if (smoothedHeights.current[i] > 0.5) hasActivity = true;
+        }
+      } else {
+        // Gentle rhythmic pulse for YouTube iframe playback where raw PCM is cross-origin isolated
+        const t = performance.now() / 1000;
+        for (let i = 0; i < barCount; i++) {
+          const norm = i / barCount;
+          const envelope = Math.sin(norm * Math.PI);
+          const wave =
+            0.35 +
+            0.32 * Math.sin(t * 3.1 + i * 0.42) +
+            0.22 * Math.sin(t * 5.3 - i * 0.25) +
+            0.12 * Math.cos(t * 7.2 + i * 0.7);
+          const targetHeight = Math.max(4, envelope * Math.max(0.15, wave) * height * 0.78);
+          smoothedHeights.current[i] += (targetHeight - smoothedHeights.current[i]) * 0.18;
+          hasActivity = true;
+        }
       }
     } else {
         // Naturally decay to zero (idle state) if paused

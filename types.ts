@@ -1,25 +1,58 @@
+export interface LyricWord {
+  text: string;
+  start: number;
+  end: number;
+}
 
 export interface LyricLine {
   time: number; // seconds
+  endTime?: number;
   text: string;
+  words?: LyricWord[];
+  speaker?: string;
+  lane?: number;
+  isInterpolated?: boolean;
 }
+
+export type LyricsSource =
+  | 'lrclib-yaml'
+  | 'lrclib-enhanced'
+  | 'lrclib-lrc'
+  | 'lrclib-plain'
+  | 'ai-fallback'
+  | 'none';
+
+export interface LyricsMeta {
+  source: LyricsSource;
+  hasDuetLanes: boolean;
+  cleanedTitle: string;
+  cleanedArtist: string;
+  cached?: boolean;
+}
+
+export type TrackSource = 'local' | 'audius' | 'youtube';
 
 export interface Track {
   id: string;
-  file: File;
+  source: TrackSource;
+  file?: File;
   title: string;
   artist: string;
   album: string;
+  genre?: string;
   url: string;
+  artworkUrl?: string;
   duration: number;
+  playCount?: number;
   isLiked: boolean;
   lyrics?: LyricLine[];
+  lyricsMeta?: LyricsMeta;
 }
 
 export enum PlayState {
-  STOPPED,
-  PLAYING,
-  PAUSED
+  STOPPED = 0,
+  PLAYING = 1,
+  PAUSED = 2,
 }
 
 export interface AIState {
@@ -49,15 +82,17 @@ export interface EqualizerSettings {
 
 export interface AppSettings {
   theme: Theme;
-  isLightMode: boolean; // New Light Mode
+  isLightMode: boolean;
   crossfadeDuration: number; // in seconds
   showNavBar: boolean;
   playerThemeMode: 'solid' | 'adaptive';
-  // New Adaptive Settings
   adaptiveBrightness: number; // 0-100
   adaptiveSaturation: number; // 0-100
   enableAmbientEffect: boolean;
+  kineticIntensity: 'subtle' | 'expressive';
   equalizer: EqualizerSettings;
 }
 
+export type AppView = 'discover' | 'search' | 'library' | 'settings';
 export type LibraryTab = 'songs' | 'albums' | 'artists' | 'liked';
+export type SearchSourceFilter = 'all' | 'audius' | 'youtube';
