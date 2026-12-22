@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag (e.g. v2.0.0)'
         required: false
-        default: 'v2.0.0'
+        default: 'v2.1.0'
 
 permissions:
   contents: write
@@ -34,7 +34,7 @@ jobs:
           elif [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
           else
-            TAG="v2.0.0"
+            TAG="v2.1.0"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 

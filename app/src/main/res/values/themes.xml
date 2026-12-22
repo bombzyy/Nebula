@@ -1,15 +1,18 @@
-
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Nebula" parent="Theme.MaterialComponents.DayNight.DarkActionBar">
-        <item name="colorPrimary">#6366f1</item>
-        <item name="colorPrimaryVariant">#4338ca</item>
+        <item name="colorPrimary">#6366F1</item>
+        <item name="colorPrimaryVariant">#4338CA</item>
         <item name="colorOnPrimary">@color/white</item>
-        <item name="android:statusBarColor">#0f172a</item>
+        <item name="android:statusBarColor">#2A0A0A</item>
+        <item name="android:navigationBarColor">#07090F</item>
     </style>
 
     <style name="Theme.Nebula.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
-        <item name="android:windowBackground">#0f172a</item>
+        <item name="android:windowBackground">#2A0A0A</item>
+        <item name="android:statusBarColor">#2A0A0A</item>
+        <item name="android:navigationBarColor">#07090F</item>
     </style>
 </resources>
